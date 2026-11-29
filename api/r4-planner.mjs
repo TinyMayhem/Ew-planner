@@ -40,6 +40,7 @@ const plannerFor=(alliance,role)=>{
   if(oldStart<0||oldEnd<0)throw Error('R4 shortcut block not found');
   const shortcut=(icon,label,href)=>'<a class="r4-shortcut" href="'+href+'"><span class="r4-shortcut-icon" aria-hidden="true">'+icon+'</span><span class="r4-shortcut-label">'+label+'</span><span class="r4-shortcut-arrow" aria-hidden="true">→</span></a>';
   const memberTools=[
+   ['✅','Daily Checklist Manager','/daily-checklist.html?edit=1'],
    ['📊','Member Stats & Train Desk','/r4-stats'],
    ['🛡','Member THP Tracker','/r4-stats?thp=1'],
    ['📋','Member Performance Reports','/r4-reports'],

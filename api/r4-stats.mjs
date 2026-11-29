@@ -1,5 +1,6 @@
 
 import {createHash,randomUUID} from 'node:crypto';
+import {checklistGet,checklistPost} from '../lib/daily-checklist-handler.mjs';
 import {authorizedAccess} from './r4-planner.mjs';
 import {sessionUser} from '../lib/r4-auth.mjs';
 import {GET as auditPage} from '../lib/r4-audit-page.mjs';
@@ -98,6 +99,7 @@ async function evidence(request,id){
  return new Response(res.body,{status:200,headers:{...HEADERS,'Content-Type':type,'Content-Disposition':'inline; filename="ds-evidence"','X-Content-Type-Options':'nosniff'}});
 }
 export async function GET(request){
+ if(new URL(request.url).searchParams.get('daily_checklist')==='1')return checklistGet(request);
  if(new URL(request.url).searchParams.get('duel_backup')==='1')return runDuelBackupCron(request);
  const view=new URL(request.url).searchParams.get('view');
  if(view==='1')return statsPage(request);
@@ -463,6 +465,7 @@ async function dsUpload(form,request){
  return json({ok:true,id:created[0].id},201);
 }
 export async function POST(request){
+ if(new URL(request.url).searchParams.get('daily_checklist')==='1')return checklistPost(request);
  if(new URL(request.url).searchParams.get('view')==='polls_api')return pollsPost(request);
  if(!await authorizedAccess(request))return json({error:'R4 sign-in required'},401);
  if(!authorizeWrite(request))return json({error:'Invalid request origin'},403);
