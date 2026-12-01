@@ -1,3 +1,4 @@
+import './support-corner.js';
 import {tinyNotices} from './tiny-notices.js';
 const path=location.pathname;
 for(const a of document.querySelectorAll('nav a')){const href=a.getAttribute('href');if(href===path||(path.startsWith('/b/')&&href==='/ew-planner.html')||((path==='/gear.html'||path.startsWith('/api/gear')||path==='/gear-beta.html')&&href==='/gear-beta'))a.setAttribute('aria-current','page');}
