@@ -217,7 +217,7 @@ async function loadContext(){
   if(!res.ok||!Array.isArray(data.members)||!Array.isArray(data.awards))throw Error(data.error||'R4 data is unavailable');
   if(token!==seq)return;context=data;members=data.members;history=data.awards;rank=data.scoreboard||[];resolve=t.makeNameResolver(members,data.aliases);buildChecks();
   $('data-status').textContent=live()?'Live R4 Train Desk. Confirm before saving.':'Connected read-only preview. Saves stay in this browser.';
-  $('feed').textContent=(data.scoreDate?'Score week: '+data.scoreDate+' · ':'')+(data.scoreSourceNote||'')+(kind==='ds'?' Team reports: '+(data.dsTeamReports||[]).map(x=>x.team.toUpperCase()+' '+x.event_date).join(', '):'');
+  $('feed').textContent=(data.scoreDate?'Score week: '+data.scoreDate+' · ':'')+(data.scoreSourceNote||'')+(kind==='ds'&&(data.dsTeamReports||[]).length?' Team reports: '+data.dsTeamReports.map(x=>x.team.toUpperCase()+' '+x.event_date).join(', '):'');
   try{const h=await fetch('/api/r4-stats?member_thp=1&date='+t.serverToday(),{credentials:'same-origin',cache:'no-store'});if(h.ok){const j=await h.json();if(token===seq)thp=new Map((j.mapped||[]).map(x=>[x.member_id,x]));}}catch{}
  }catch(e){if(token===seq){context=null;members=[];history=[];rank=[];buildChecks();$('data-status').textContent='Connected data unavailable. Sign in through R4 Command Centre or use sample mode.';status(e.message);}}
  finally{if(token===seq){loading=false;setupModes();render();}}

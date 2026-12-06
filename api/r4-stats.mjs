@@ -396,16 +396,27 @@ export async function GET(request){
     }
    }
    if(mode==='ds'){
+    // New schedule: only the completed server week before the train's week.
+    // Pre-cutover historical scheduler keeps its original lookback.
+    const strict=date>=doubleTrain.EFFECTIVE_DATE;
+    const from=strict?dateAdd(monday,-7):dateAdd(date,-14);
+    const through=strict?dateAdd(monday,-1):date;
+    const dateFilter={and:'(event_date.gte.'+from+',event_date.lte.'+through+')'};
     const [podium,teams]=await Promise.all([
-     list('utw_stat_ds',{select:'event_date,first_member,second_member,third_member',event_date:'gte.'+dateAdd(date,-14),order:'event_date.desc,created_at.desc',limit:'30'}),
+     list('utw_stat_ds',{select:'event_date,first_member,second_member,third_member',...dateFilter,order:'event_date.desc,created_at.desc',limit:'30'}),
      list('utw_ds_team_rankings',{select:'event_date,team,rows,revision,updated_by',
-      event_date:'gte.'+dateAdd(date,-14),event_date:'lte.'+date,
+      ...dateFilter,
       ...(selectedSeason?{season_id:'eq.'+selectedSeason}:{}),
       order:'event_date.desc,updated_at.desc',limit:'60'})
     ]);
-    dsEvent=podium.find(x=>x.event_date<=date)||null;
-    // Keep Team A/B independent. Never assign a legacy podium to a team by assumption.
-    dsTeamReports=['a','b'].map(team=>teams.find(r=>r.team===team)).filter(Boolean);
+    const inWindow=r=>r.event_date>=from&&r.event_date<=through;
+    dsEvent=podium.find(inWindow)||null;
+    // Independent latest reports within the previous week. No stale-week fallback.
+    dsTeamReports=['a','b'].map(team=>teams.find(r=>r.team===team&&inWindow(r))).filter(Boolean);
+    if(strict){
+     const missing=['a','b'].filter(team=>!dsTeamReports.some(r=>r.team===team&&Array.isArray(r.rows)&&r.rows.length));
+     scoreSourceNote='DS results: previous server week only ('+from+' to '+through+').'+(missing.length?' No rankings available for '+missing.map(t=>'Team '+t.toUpperCase()).join(' and ')+'. Leave those seats pending or select manually.':'');
+    }
    }
    let rosterIds=[],rosterDate=null,vsRecordCounts={};
    if(mode!=='vs'&&mode!=='donations'){
