@@ -56,7 +56,9 @@ function stageCalendar(stage,entries){
    const date=addDays(stage.start,week*7+day),td=elem('td'),box=elem('div',null,'member-train-day');
    box.append(elem('div',displayDate(date),'member-train-date'));
    const assignments=map.get(date)||[];
-   if(assignments.length){
+   if(date>='2026-12-07'){
+    for(const n of [1,2]){const assignment=assignments.find(a=>(a.train_no||1)===n);const label=trainLabelForDate(stage.stage,date);box.append(elem('div','Train '+n+' · '+(new Date(date+'T00:00:00Z').getUTCDay()===1?'DS Team '+(n===1?'A':'B'):label),'member-train-type '+trainTypeClass(label,'')));box.append(assignment?trainPeople(assignment):elem('div','Pending Assignment','member-train-no-entry'));}
+   }else if(assignments.length){
     for(const assignment of assignments){
      box.append(elem('div',assignment.slot||trainLabelForDate(stage.stage,date)||templateLabels[day],'member-train-type '+trainTypeClass(assignment.slot,assignment.source)));
      box.append(trainPeople(assignment));

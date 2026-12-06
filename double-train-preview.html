@@ -1,0 +1,226 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>UTW Double Train Desk | Predeployment</title><style>
+:root{color-scheme:dark;--bg:#0c221b;--card:#183629;--line:#426752;--gold:#efcb7d;--text:#f5f4e8;--muted:#c0d3c6}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}main{max-width:970px;margin:auto;padding:24px 16px 48px}h1,h2,h3{margin:.2em 0 .5em}h1{font-size:clamp(28px,5vw,43px);color:var(--gold)}h2{font-size:22px}h3{font-size:18px}.eyebrow{font-size:12px;letter-spacing:.15em;font-weight:bold;color:var(--gold)}.muted{color:var(--muted);font-size:14px}.panel{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:18px;margin:14px 0}.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.row>*{flex:1;min-width:130px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.seat{border:1px solid var(--line);border-radius:12px;padding:14px;background:#10291e}.tag{font-size:12px;color:var(--gold)}label{display:block;font-size:13px;font-weight:650;margin:9px 0 5px}select,input,textarea,button{font:inherit;border:1px solid var(--line);border-radius:8px;background:#0d281d;color:var(--text);padding:9px 10px;width:100%}button{cursor:pointer;font-weight:650;background:#315941}button.primary{background:var(--gold);color:#13261b;border-color:var(--gold)}button:disabled{opacity:.5;cursor:default}.smallbtn{width:auto}.checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:5px;max-height:185px;overflow:auto}.checks label{display:flex;align-items:center;font-weight:400;margin:0}.checks input{width:auto;margin-right:6px}.wheelwrap{max-width:330px;margin:auto;position:relative;aspect-ratio:1}.wheelwrap:before{content:'▼';position:absolute;z-index:2;top:-9px;left:calc(50% - 11px);color:var(--gold);font-size:28px;text-shadow:0 2px #111}canvas{width:100%;height:auto;display:block;transition:transform 1.8s cubic-bezier(.12,.75,.12,1)}.alert{color:#ffdb92}.notice{min-height:24px;margin-top:9px}.log{max-height:220px;overflow:auto;font-size:13px}.rule{font-size:13px;border-top:1px solid var(--line);padding-top:12px;margin-top:12px}details{margin:12px 0}summary{cursor:pointer;color:var(--gold)}.status{color:var(--gold);font-size:13px}.hidden,[hidden]{display:none!important}@media(max-width:650px){.grid{grid-template-columns:1fr}.row>*{min-width:100%}.panel{padding:13px}}
+</style><main><p class="eyebrow">UTW HUB · R4 TRAIN DESK</p><h1>Double Train Desk</h1><p class="muted">Preview environment. No live writes. <span id="data-status">Sample data mode.</span> <a style="color:#efcb7d" href="/r4-stats">Back to Hub</a> <a style="color:#efcb7d" href="?connected=1">Use authenticated Hub data</a> <a style="color:#efcb7d" href="?">Use sample data</a></p><section class="panel"><div class="row"><div><label for="date">Server date</label><input id="date" type="date" min="2026-12-07" value="2026-12-11"></div><div><label for="mode">Selection criteria</label><select id="mode"></select></div></div><p id="summary" class="status"></p><p id="feed" class="muted"></p><label for="alternative">Save-week alternative: enter ordered names (Sunday only)</label><textarea id="alternative" rows="2" placeholder="Name 1, Name 2, Name 3"></textarea><details><summary>Weekly VIP deferrals (up to 35 suggestions)</summary><div id="vip-skips" class="checks"></div></details><button class="primary" id="recommend">Suggest both trains</button><p class="muted">Conductor: once per server week and once per category per calendar month (regular trains). VIP: once per server week, independently. All four seats must go to different members.</p><div class="grid" id="trains"></div><p id="notice" class="notice alert" aria-live="polite"></p><details><summary>Private eligibility explanations</summary><div id="reasons" class="log"></div></details></section><section class="panel" id="roulette"><h2>Friday roulette</h2><p class="muted">Four separate draws: Train 1 conductor, Train 1 VIP, Train 2 conductor, Train 2 VIP. Winners are removed from the remaining pools. Draw results below are demo-only.</p><div class="row"><div><label for="poolkind">Entrant pool</label><select id="poolkind"><option value="all">All eligible members</option><option value="custom">Game submissions / custom pool</option></select></div><div><label for="drawseat">Seat to draw</label><select id="drawseat"><option value="1/conductor">Train 1 · Conductor</option><option value="1/vip">Train 1 · VIP</option><option value="2/conductor">Train 2 · Conductor</option><option value="2/vip">Train 2 · VIP</option></select></div></div><div id="custom" hidden><label>Choose members from the checklist</label><div class="checks" id="checks"></div><label for="names">Or paste/type submitted names (one per line or comma separated)</label><textarea id="names" rows="3" placeholder="Alex, Bailey, Casey"></textarea><p class="muted">Known aliases are accepted, repeated names count once, and unknown or ambiguous names are excluded.</p></div><p id="poolinfo" class="status"></p><div class="wheelwrap"><canvas id="wheel" width="640" height="640" aria-label="Roulette entrant wheel"></canvas></div><div class="row"><button id="spin" class="primary">Spin wheel</button><button id="redraw">Redraw current seat</button></div><p id="winner" class="notice" aria-live="polite"></p><details><summary>Draw history and excluded entrants</summary><div id="drawlog" class="log"></div><div id="poolerrors" class="log"></div></details></section><section class="panel"><h2>Weekly calendar and leadership rotation</h2><button id="rotation" class="primary">Generate next four weeks of R4/5 rotation</button><p class="muted">Generated leadership suggestions are editable in the desk; they are not saved automatically.</p><div id="rotation-list" class="log"></div><div id="week" class="grid"></div></section><section class="panel"><h2>Members Den preview</h2><table style="width:100%;font-size:13px;text-align:left"><thead><tr><th>Day</th><th>Train 1</th><th>Train 2</th></tr></thead><tbody><tr><td>Monday</td><td>DS Team A</td><td>DS Team B</td></tr><tr><td>Tuesday</td><td>Donations</td><td>Donations</td></tr><tr><td>Wednesday</td><td>Never had / longest wait</td><td>Never had / longest wait</td></tr><tr><td>Thursday</td><td>R4/5 rotation</td><td>R4/5 rotation</td></tr><tr><td>Friday</td><td>Roulette</td><td>Roulette</td></tr><tr><td>Saturday</td><td>R4/5 rotation</td><td>R4/5 rotation</td></tr><tr><td>Sunday</td><td>Weekly VS</td><td>Weekly VS</td></tr></tbody></table><p class="muted">Assignments are visible only on or after their server date. Here, the simulated member date is <input type="date" id="publicdate" value="2026-12-11" style="width:auto">.</p><div id="public" class="grid"></div><p class="rule">Regular conductor: once per Monday–Sunday server week and once per category per calendar month. VIP: once per server week, independent of conductor eligibility. Leadership conductor: once per week, separate rotation instead of monthly category cap. Leadership VIP: fixed rotation, once per week. Existing hive, rank and no-show rules remain.</p></section></main><script type="module">
+const t=(()=>{
+// Draft UTW double-train rule engine. Offline only; no network or persistence.
+const EFFECTIVE_DATE='2026-12-07';
+const R4_ROSTER=Object.freeze([
+ {label:'Baba',memberId:'9e913464-558a-44b9-ba0b-35dfba2f9c6a'},
+ {label:'Catalyst',memberId:'115bf671-a7fc-4c30-a5cd-4042af956b7e'},
+ {label:'Savvy',memberId:'c447db67-02f0-48f3-a0bf-e3ba37fddfe2'},
+ {label:'Tiny',memberId:'038f0c32-5428-450c-8a39-7f98b7b3652d'},
+ {label:'Movich',memberId:'ea01ce15-b96d-41dd-a4d2-3d7e6b3518c0'},
+ {label:'Noosh',memberId:'e4367cfd-9200-4132-8a67-f70066bac06b'},
+ {label:'Devi',memberId:'f98a2b36-49d4-4a5e-b3d0-83ceb5f282ba'},
+ {label:'Crum',memberId:'2a451fb1-d082-453e-aaea-fe7081a772ea'},
+ {label:'Chibi Tsarina Aura',memberId:'ac0e6c60-a8e7-44c7-9891-55bec518448d'},
+ {label:'SeaBeast',memberId:'ebab9318-c776-4874-9a6c-a89fa5b35670'},
+ {label:'BambiTheFirst',memberId:'4336d601-8e69-474c-8c04-89ad5e7c063c'}
+]);
+const SCHEDULE=Object.freeze(['vs','ds','donations','never','r4','roulette','r4']);
+const LABELS=Object.freeze({ds:'Desert Storm MVP',donations:'Top Donations',never:'Never Had a Train / R4 Vote',r4:'R4/5 Rotation',roulette:'Roulette',vs:'Weekly VS Rankings',manual:'R4-approved alternative'});
+const shift=(date,n)=>new Date(Date.parse(date+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+const day=date=>new Date(date+'T00:00:00Z').getUTCDay();
+const weekStart=date=>shift(date,-((day(date)+6)%7));
+const monthStart=date=>date.slice(0,7)+'-01';
+const monthEnd=date=>shift(new Date(Date.UTC(+date.slice(0,4),+date.slice(5,7),1)).toISOString().slice(0,10),-1);
+const serverToday=(now=new Date())=>new Date(now.getTime()-2*3600000).toISOString().slice(0,10);
+const isValidDate=date=>typeof date==='string'&&/^\d{4}-\d\d-\d\d$/.test(date)&&Number.isFinite(Date.parse(date+'T00:00:00Z'))&&new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date;
+function scheduleFor(date){if(!isValidDate(date))throw Error('Invalid server date');return date<EFFECTIVE_DATE?null:SCHEDULE[day(date)];}
+function sourceWeek(date,mode){return mode==='vs'?weekStart(date):mode==='donations'?shift(weekStart(date),-7):null;}
+const r4IdSet=new Set(R4_ROSTER.map(r=>r.memberId));
+const dateOf=r=>r.train_date??r.date;
+const conductorOf=r=>r.member_id??r.conductorId??null;
+const vipOf=r=>r.vip_member_id??r.vipId??null;
+const slotOf=r=>r.train_no??r.trainNo??null;
+const idKey=x=>x?.id;
+const normalized=s=>String(s??'').normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('und');
+function makeNameResolver(members,aliases=[]){
+ const map=new Map();
+ for(const [name,id] of [...members.map(m=>[m.display_name??m.name,m.id]),...aliases.map(a=>[a.alias,a.member_id]),...aliases.map(a=>[a.alias_key,a.member_id])]){
+  const key=normalized(name); if(!key||!id)continue; if(!map.has(key))map.set(key,new Set());map.get(key).add(id);
+ }
+ return name=>{const found=map.get(normalized(name));return found?.size===1?[...found][0]:null;};
+}
+// Historical same-date precedence applies ONLY to pre-cutover dates. Future legacy
+// planning rows must be reconciled explicitly, not treated as completed reservations.
+function mergeHistory({awards=[],legacy=[],resolve=()=>null}){
+ const days=new Set(awards.filter(a=>dateOf(a)<EFFECTIVE_DATE).map(dateOf));
+ const history=awards.map(a=>({...a,train_date:dateOf(a),member_id:conductorOf(a),vip_member_id:vipOf(a),train_no:slotOf(a)}));
+ for(const a of legacy){if(a.train_date>=EFFECTIVE_DATE||days.has(a.train_date))continue;history.push({id:'legacy:'+a.train_date,train_date:a.train_date,train_no:1,member_id:resolve(a.driver_name),vip_member_id:resolve(a.vip_name),source:a.source,slot:a.selection_label});}
+ return {history,needsReconciliation:legacy.filter(a=>a.train_date>=EFFECTIVE_DATE),unlinked:history.filter(a=>a.id?.startsWith('legacy:')&&(!a.member_id||!a.vip_member_id))};
+}
+const roleId=(a,role)=>role==='conductor'?conductorOf(a):vipOf(a);
+const activeMember=(m,date,exceptions=[])=>m&&!m.archived_at&&!m.departed&&!(exceptions.some(e=>e.member_id===m.id&&e.active&&e.scope==='all'&&/^No longer in UTW\b/i.test(e.reason||'')&&e.starts_on<=date&&e.ends_on>=date));
+const r4Mode=(mode)=>mode==='r4';
+// Category is the reward lane, not the train number, DS team or selection method.
+// A Sunday save-week alternative still counts as VS. Historical categories are
+// inferred from recorded labels/sources, never from the new weekday schedule.
+function categoryOf(a){
+ const date=dateOf(a),source=String(a.source??a.mode??'').toLowerCase(),label=String(a.slot??a.selection_label??'').toLowerCase();
+ if(/never had|no train|r4 vote|participation/.test(label))return 'never';
+ if(['ds','donations','never','r4','roulette','vs'].includes(source))return source;
+ if(date>=EFFECTIVE_DATE&&source==='manual'&&day(date)===0)return 'vs';
+ if(/roulette|rylis.{0,3}choice/.test(label))return 'roulette';
+ if(/donat|top donor/.test(label))return 'donations';
+ if(/desert storm|\bds\b/.test(label))return 'ds';
+ if(/never had|no train|r4 vote|participation/.test(label))return 'never';
+ if(/\bvs\b/.test(label))return 'vs';
+ if(/^r[45]\b/.test(label))return 'r4';
+ return null;
+}
+
+const rankAllowed=(m,role)=>role!=='vip'||!(m.rank===1||m.rank==='R1'||m.rank==='r1');
+// History includes all saved reservations, not just past dates; caller must provide
+// complete month/week records across seasons and confirmed canonical member IDs.
+function eligibility({id,role,date,mode=scheduleFor(date),members,history=[],exceptions=[],excludeId=null,r4Ids=r4IdSet,reserved=[]}){
+ const member=members.find(m=>m.id===id), reasons=[];
+ if(!activeMember(member,date,exceptions))return ['Not an active UTW member'];
+ if(r4Ids.has(id)!==r4Mode(mode))reasons.push(r4Mode(mode)?'R4/5 members only':'R4/5 members may only take leadership trains');
+ if(exceptions.some(e=>e.member_id===id&&e.active&&e.starts_on<=date&&e.ends_on>=date&&(e.scope==='all'||e.scope===mode)))reasons.push('Active selection exception');
+ if(!rankAllowed(member,role))reasons.push('R1 members cannot be VIP passengers');
+ if(member.inHive===false)reasons.push('Member is not inside the hive');
+ if(reserved.includes(id))reasons.push('Already selected for a different seat today');
+ for(const a of history){
+  if(excludeId&&a.id===excludeId)continue;const d=dateOf(a);
+  if(d===date&&(conductorOf(a)===id||vipOf(a)===id))reasons.push('Already assigned a seat on '+date);
+  if(role==='conductor'&&conductorOf(a)===id){
+   if(d>=weekStart(date)&&d<=shift(weekStart(date),6))reasons.push('Already conducted on '+d+' in this server week');
+   const category=categoryOf({source:mode,train_date:date});
+   if(!r4Mode(mode)&&category&&categoryOf(a)===category&&d>=monthStart(date)&&d<=monthEnd(date))reasons.push('Already conducted in '+LABELS[category]+' on '+d+' in this calendar month');
+  }
+  if(role==='vip'&&vipOf(a)===id&&d>=weekStart(date)&&d<=shift(weekStart(date),6))reasons.push('Already VIP on '+d+' in this server week');
+ }
+ return [...new Set(reasons)];
+}
+const uniq=ids=>[...new Set(ids.filter(Boolean))];
+function rankRows(rows=[]){
+ const best=new Map(); for(const r of rows){const id=r.member_id??r.id, p=Number(r.points);if(id&&Number.isFinite(p)&&p>=0&&(!best.has(id)||p>best.get(id)))best.set(id,p);}
+ return [...best].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([id])=>id);
+}
+function longestWait({members,history,date,vsRecordCounts={}}){
+ const last=new Map();for(const a of history){const d=dateOf(a);if(d>date)continue;for(const id of [conductorOf(a),vipOf(a)])if(id&&(!last.has(id)||d>last.get(id)))last.set(id,d);}
+ return members.slice().sort((a,b)=>Number(last.has(a.id))-Number(last.has(b.id))||(last.get(a.id)||'').localeCompare(last.get(b.id)||'')||(vsRecordCounts[b.id]||0)-(vsRecordCounts[a.id]||0)||String(a.display_name??a.name).localeCompare(String(b.display_name??b.name))||a.id.localeCompare(b.id)).map(idKey);
+}
+// Fixed priority order seeded from user roster. Conductors with no new-system turn
+// go first, then oldest leadership turn; VIP rotates on a separate last-turn order.
+// For scheduling across multiple dates, generate chronologically and include earlier
+// planned rows. Existing future reservations are not overwritten by this engine.
+function rotationOrder({date,history,role,order,activeIds,trainNo=1}){
+ const prior=history.filter(a=>dateOf(a)>=EFFECTIVE_DATE&&(dateOf(a)<date||dateOf(a)===date&&(slotOf(a)??1)<trainNo)&&a.source==='r4');
+ const last=new Map(),counts=new Map();for(const a of prior){const id=roleId(a,role),stamp=dateOf(a)+'/'+(slotOf(a)??1);if(id){counts.set(id,(counts.get(id)||0)+1);if(!last.has(id)||stamp>last.get(id))last.set(id,stamp);}}
+ const candidates=order.filter(id=>activeIds.has(id));
+ return candidates.sort((a,b)=>(counts.get(a)||0)-(counts.get(b)||0)||(last.get(a)||'').localeCompare(last.get(b)||'')||order.indexOf(a)-order.indexOf(b));
+}
+// Suggestion only; no save. Saved slots are preserved. For ranked modes both
+// conductors are allocated first, VIPs restart at top of the original ranking.
+// DS draws exclusively from each team's independent individual-score list.
+function recommendDay({date,mode=scheduleFor(date),members,history=[],exceptions=[],r4Ids=r4IdSet,ranking=[],teamA=[],teamB=[],rotation=R4_ROSTER.map(x=>x.memberId),rosterIds=[],vsRecordCounts={},vipSkips=[],existing=[],manualRanking=null}){
+ if(date<EFFECTIVE_DATE||!mode)throw Error('Use the historical Train Desk for pre-cutover dates');
+ if(mode==='roulette')throw Error('Use the roulette draw workflow');
+ const fixed=new Map(existing.map(a=>[slotOf(a),a]));
+ const seen=new Set(existing.flatMap(a=>[conductorOf(a),vipOf(a)]).filter(Boolean));
+ const skipped=[],slots=[1,2].map(n=>({train_no:n,team:mode==='ds'?(n===1?'A':'B'):null,member_id:conductorOf(fixed.get(n)??{}),vip_member_id:vipOf(fixed.get(n)??{}),saved:fixed.has(n)}));
+ const activeIds=new Set(members.filter(m=>activeMember(m,date,exceptions)).map(idKey));
+ const pool=rosterIds.length?members.filter(m=>rosterIds.includes(m.id)):members;
+ const ranked=mode==='never'?longestWait({members:pool,history,date,vsRecordCounts}):mode==='manual'?uniq(manualRanking??[]):rankRows(ranking);
+ const base={date,mode,members,history,exceptions,r4Ids};
+ const pick=(slot,role)=>{
+  const key=role==='conductor'?'member_id':'vip_member_id';if(slot[key])return;
+  // Do not mutate an already saved pair, even if an imported old row is incomplete.
+  if(slot.saved)return;
+  const rotationHistory=[...history,...slots.filter(s=>!s.saved&&s.train_no<slot.train_no&&s[key]).map(s=>({train_date:date,source:'r4',train_no:s.train_no,[key]:s[key]}))];
+  let ids=mode==='ds'?rankRows(slot.team==='A'?teamA:teamB):mode==='r4'?rotationOrder({date,history:rotationHistory,role,order:rotation,activeIds,trainNo:slot.train_no}):ranked;
+  if(mode==='r4'&&role==='conductor'&&ids.length){
+   const count=id=>rotationHistory.filter(a=>a.source==='r4'&&dateOf(a)>=EFFECTIVE_DATE&&(dateOf(a)<date||dateOf(a)===date&&(slotOf(a)??1)<slot.train_no)&&conductorOf(a)===id).length;
+   const min=Math.min(...ids.map(count));ids=ids.filter(id=>count(id)===min);
+  }
+  if(role==='vip')ids=ids.filter(id=>!vipSkips.includes(id));
+  for(const id of ids){const reasons=eligibility({...base,id,role,reserved:[...seen]});if(reasons.length){skipped.push({id,train_no:slot.train_no,role,reasons});continue;}
+   slot[key]=id;seen.add(id);break;}
+ };
+ for(const slot of slots)pick(slot,'conductor');for(const slot of slots)pick(slot,'vip');
+ return {date,mode,slots,skipped,unfilled:slots.flatMap(s=>['member_id','vip_member_id'].filter(k=>!s[k]).map(k=>({train_no:s.train_no,role:k==='member_id'?'conductor':'vip'})))};
+}
+// Candidate pool: either all active eligible members or explicit checklist/names.
+// Unknown and ambiguous names are never included by guess; IDs deduplicate entries.
+function roulettePool({kind='all',selectedIds=[],typedNames=[],resolve=()=>null,role,date,members,history=[],exceptions=[],r4Ids=r4IdSet,reserved=[],excluded=[],vipSkips=[]}){
+ const unknown=[],resolved=[];for(const name of typedNames){if(!String(name).trim())continue;const id=resolve(name);if(id)resolved.push(id);else unknown.push(name);}
+ const raw=kind==='all'?members.map(idKey):uniq([...selectedIds,...resolved]);const rejected=[],eligible=[];
+ for(const id of raw){const reasons=eligibility({id,role,date,mode:'roulette',members,history,exceptions,r4Ids,reserved});if(excluded.includes(id))reasons.push('Unavailable for this draw');if(role==='vip'&&vipSkips.includes(id))reasons.push('VIP skipped for this week');if(reasons.length)rejected.push({id,reasons});else eligible.push(id);}
+ return {eligible,rejected,unknown};
+}
+const ROULETTE_SEQUENCE=Object.freeze([{train_no:1,role:'conductor'},{train_no:1,role:'vip'},{train_no:2,role:'conductor'},{train_no:2,role:'vip'}]);
+// Uniform random index from cryptographic rejection sampling, independent of UI animation.
+function uniformIndex(n,randomBytes=()=>globalThis.crypto.getRandomValues(new Uint32Array(1))[0]){
+ if(!Number.isSafeInteger(n)||n<1||n>0x100000000)throw Error('Invalid pool size');const cutoff=Math.floor(0x100000000/n)*n;let x;do{x=randomBytes();}while(x>=cutoff);return x%n;
+}
+function drawWinner({eligible,randomIndex=uniformIndex}){const ids=uniq(eligible);return ids.length?ids[randomIndex(ids.length)]:null;}
+function recordDraw({date,train_no,role,pool,winner,previousWinner=null,reason='',actor='offline-preview',at=new Date().toISOString()}){
+ if(![1,2].includes(train_no)||!['conductor','vip'].includes(role))throw Error('Invalid seat');
+ if(previousWinner&&!reason.trim())throw Error('A redraw requires a reason');
+ if(!winner||!pool.includes(winner))throw Error('Winner must be in the eligible pool');
+ if(previousWinner===winner)throw Error('Unavailable winner cannot be redrawn');
+ return {date,train_no,role,pool:uniq(pool),winner,previousWinner,reason:reason.trim(),actor,at};
+}
+// Public member endpoint must use this filtering BEFORE sending JSON to browsers.
+function publicTrainRows(rows,today){return rows.filter(a=>dateOf(a)<=today).map(a=>({date:dateOf(a),train_no:slotOf(a)??1,slot:a.slot,source:a.source,conductorName:a.conductorName,vipName:a.vipName,season:a.season,stage:a.stage}));}
+function calendarSlots(date,rows,today){const count=date>=EFFECTIVE_DATE?2:1;return Array.from({length:count},(_,i)=>{const no=i+1;const row=date<=today?rows.find(a=>dateOf(a)===date&&(slotOf(a)??1)===no):null;return {train_no:no,label:date>=EFFECTIVE_DATE?LABELS[scheduleFor(date)]:null,assignment:row??null,status:row?'Assigned':'Pending Assignment'};});}
+
+// Validate a complete prospective ledger under the confirmed rules. Use inside a
+// serialized transaction; validate edited rows against all other reservations.
+function validateAssignment({assignment,mode=assignment.source,members,history,exceptions=[],r4Ids=r4IdSet}){
+ const date=dateOf(assignment), no=slotOf(assignment), errors=[];
+ if(!isValidDate(date)||date<EFFECTIVE_DATE||![1,2].includes(no))return ['Invalid new-system train date or number'];
+ if((scheduleFor(date)==='r4')!==(mode==='r4'))errors.push('Leadership-only train classification must match the schedule');
+ const c=conductorOf(assignment),v=vipOf(assignment);
+ if(!c||!v||c===v)errors.push('Select two different eligible people');
+ const other=history.filter(a=>!assignment.id||a.id!==assignment.id);
+ if(other.some(a=>dateOf(a)===date&&slotOf(a)===no))errors.push('Train '+no+' is already saved');
+ for(const [id,role] of [[c,'conductor'],[v,'vip']])if(id)errors.push(...eligibility({id,role,date,mode,members,history:other,exceptions,r4Ids}).map(e=>role+': '+e));
+ if(mode==='r4'){
+  const active=members.filter(m=>activeMember(m,date,exceptions)&&r4Ids.has(m.id)).map(idKey);const count=new Map(active.map(id=>[id,0]));
+  const planned=[...other,assignment].filter(a=>a.source==='r4'&&dateOf(a)>=EFFECTIVE_DATE).sort((a,b)=>dateOf(a).localeCompare(dateOf(b))||(slotOf(a)??1)-(slotOf(b)??1));
+  for(const a of planned){const id=conductorOf(a);if(!count.has(id))continue;const min=Math.min(...count.values());if(count.get(id)>min){errors.push('Leadership conductor rotation conflict on '+dateOf(a)+': every active leader must conduct before anyone repeats');break;}count.set(id,count.get(id)+1);}
+ }
+ return [...new Set(errors)];
+}
+
+return {EFFECTIVE_DATE,R4_ROSTER,SCHEDULE,LABELS,shift,day,weekStart,monthStart,monthEnd,serverToday,isValidDate,scheduleFor,sourceWeek,makeNameResolver,mergeHistory,categoryOf,eligibility,rankRows,longestWait,rotationOrder,recommendDay,roulettePool,ROULETTE_SEQUENCE,uniformIndex,drawWinner,recordDraw,publicTrainRows,calendarSlots,validateAssignment};})();
+const $=id=>document.getElementById(id), create=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;if(cls)el.className=cls;return el;};
+const sampleNames=['Alex','Bailey','Casey','Drew','Emery','Finley','Gray','Harper','Indigo','Jules','Kai','Lane','Morgan','Nico','Oakley','Parker','Quinn','Reese','Sage','Taylor'];
+let members=[...sampleNames.map((name,i)=>({id:'demo-'+i,display_name:name,rank:3,inHive:true})),...t.R4_ROSTER.map(x=>({id:x.memberId,display_name:x.label,rank:4,inHive:true}))];
+let byId=new Map(members.map(m=>[m.id,m.display_name])), name=id=>byId.get(id)||'Unassigned';
+let sampleHistory=[{id:'old',train_date:'2026-12-03',member_id:'demo-0',vip_member_id:'demo-3',source:'donations'}];
+let context=null,thp=new Map(),loading=false,loadSeq=0;const connected=new URLSearchParams(location.search).get('connected')==='1';const vipSkips=new Map();const saved=[],drafts=new Map(),drawHistory=[],unavailable=new Map();let spinning=false,angle=0;
+let rank=sampleNames.map((_,i)=>({id:'demo-'+i,points:10000-i*210}));
+let resolve=t.makeNameResolver(members,[{alias:'ALEX!',member_id:'demo-0'}]);
+const date=()=>$('date').value,mode=()=>$('mode').value,existing=()=>history().filter(x=>x.train_date===date()&&x.train_no),history=()=>[...sampleHistory.filter(a=>!saved.some(s=>s.id===a.id)),...saved];
+const skipIds=()=>vipSkips.get(t.weekStart(date()))||[];
+const extra=()=>({exceptions:context?.exceptions||[],rosterIds:context?.rosterIds||[],vsRecordCounts:context?.vsRecordCounts||{},vipSkips:skipIds()});
+async function loadContext(){if(!connected)return true;const seq=++loadSeq;loading=true;$('data-status').textContent='Loading authenticated data…';$('recommend').disabled=true;try{const kind=t.scheduleFor(date());const q=new URLSearchParams({train_advice:'1',double_train:'1',date:date(),mode:kind==='roulette'?'manual':kind,ds_team:'a',vip_mode:'weekly',season:'post-s5'});const res=await fetch('/api/r4-stats?'+q,{credentials:'same-origin',cache:'no-store'});if(!res.ok)throw Error('Hub login or data unavailable ('+res.status+'). Use sample mode or sign in on the Hub.');const d=await res.json();if(seq!==loadSeq)return false;if(!d.sandbox)throw Error('Preview adapter unavailable');context=d;members=d.members;byId=new Map(members.map(m=>[m.id,m.display_name]));resolve=t.makeNameResolver(members,d.aliases);const merged=t.mergeHistory({awards:d.awards.map(a=>({...a,train_no:a.train_date>=t.EFFECTIVE_DATE?(Number((a.slot||'').match(/^Train ([12])\b/i)?.[1])||1):null})),legacy:d.legacy,resolve});sampleHistory=merged.history;rank=d.scoreboard||[];if(merged.needsReconciliation.length)$('notice').textContent='Future legacy records need reconciliation.';buildChecks();$('feed').textContent=(d.scoreDate?'Score week: '+d.scoreDate+' · ':'')+(d.scoreSourceNote||'')+(kind==='ds'?' Team A/B: '+d.dsTeamReports.map(x=>x.team.toUpperCase()+' '+x.event_date).join(', '):'');$('data-status').textContent='Authenticated Hub data, read-only. Sandbox saves only.';try{const h=await fetch('/api/r4-stats?member_thp=1&date='+t.serverToday(),{credentials:'same-origin',cache:'no-store'});if(h.ok){const j=await h.json();if(seq===loadSeq)thp=new Map((j.mapped||[]).map(x=>[x.member_id,x]));}}catch{}return true;}catch(e){if(seq===loadSeq){context=null;members=[];byId=new Map();rank=[];sampleHistory=[];buildChecks();$('feed').textContent=e.message;$('data-status').textContent='No connected data loaded.';}return false;}finally{if(seq===loadSeq)loading=false;}}
+const key=(n,role)=>date()+'/'+n+'/'+role;const value=(n,role)=>drafts.get(key(n,role))??null;
+const set=(n,role,id)=>{if(id)drafts.set(key(n,role),id);else drafts.delete(key(n,role));};
+const field=role=>role==='conductor'?'member_id':'vip_member_id';
+function current(n,role){const found=existing().find(x=>x.train_no===n);return found?found[field(role)]:value(n,role);}
+function reserved(exceptN,exceptRole){return [1,2].flatMap(n=>['conductor','vip'].filter(role=>n!==exceptN||role!==exceptRole).map(role=>current(n,role))).filter(Boolean);}
+function setupModes(){const s=t.scheduleFor(date());$('mode').replaceChildren(new Option(t.LABELS[s],s));if(s==='vs')$('mode').append(new Option('R4-approved alternative (save week)','manual'));}
+function getAdvice(){const team=k=>connected?(context?.dsTeamReports||[]).find(x=>x.team===k)?.rows||[]:rank.filter((_,i)=>i%2===(k==='a'?0:1));return t.recommendDay({date:date(),mode:mode(),members,history:history(),existing:existing(),ranking:rank,teamA:team('a'),teamB:team('b'),manualRanking:$('alternative').value.split(/[,\n]+/).map(resolve).filter(Boolean),...extra()});}
+function render(){const list=$('trains');list.replaceChildren();$('summary').textContent=t.LABELS[mode()]+' · '+existing().length+' / 2 trains saved (demo)';$('roulette').hidden=mode()!=='roulette';$('recommend').disabled=mode()==='roulette';
+ for(const n of [1,2]){const assignment=existing().find(x=>x.train_no===n),card=create('article','','seat');card.append(create('h3','Train '+n+(mode()==='ds'?' · Team '+(n===1?'A':'B'):'')),create('div',assignment?'Saved (demo)':'Pending Assignment','tag'));
+  for(const role of ['conductor','vip']){const label=create('label',role==='vip'?'VIP':'Conductor'),select=create('select');select.setAttribute('aria-label','Train '+n+' '+role);select.append(new Option('Choose eligible member',''));const active=current(n,role);const others=reserved(n,role);for(const m of members){const issues=t.eligibility({id:m.id,role,date:date(),mode:mode(),members,history:history(),excludeId:assignment?.id,reserved:others,...extra()});if(!issues.length||m.id===active)select.append(new Option(m.display_name,m.id));}select.value=active||'';select.disabled=!!assignment||spinning;select.onchange=()=>{set(n,role,select.value);render()};card.append(label,select);}
+  const c=thp.get(current(n,'conductor')),v=thp.get(current(n,'vip'));card.append(create('p',c&&v?'VIP role: '+(Number(c.thp)>Number(v.thp)?'Special Guest':Number(c.thp)<Number(v.thp)?'Guest Defender':'Equal THP')+' · latest stored THP':'Guest role: latest THP unavailable for this pair','muted'));
+  const action=create('button',assignment?'Edit saved train':'Save Train '+n,'primary');action.disabled=spinning;action.onclick=()=>{if(assignment){set(n,'conductor',assignment.member_id);set(n,'vip',assignment.vip_member_id);saved.splice(saved.indexOf(assignment),1);$('notice').textContent='Editing demo assignment. Save to confirm.';render();return;}const proposed={id:'demo:'+date()+'/'+n,train_date:date(),train_no:n,source:mode(),slot:'Train '+n,member_id:value(n,'conductor'),vip_member_id:value(n,'vip')};const errors=t.validateAssignment({assignment:proposed,members,history:history(),exceptions:context?.exceptions||[]});if(errors.length){$('notice').textContent=errors.join(' · ');return;}saved.push(proposed);$('notice').textContent='Train '+n+' saved in this demo only.';if(mode()!=='roulette'){const a=getAdvice();for(const s of a.slots)if(!s.saved){set(s.train_no,'conductor',s.member_id);set(s.train_no,'vip',s.vip_member_id);}}render()};card.append(action);list.append(card);}
+ if(mode()==='roulette')updatePool();renderPublic();renderWeek();renderSkips();}
+function renderWeek(){const box=$('week');box.replaceChildren();for(let i=0;i<7;i++){const d=t.shift(t.weekStart(date()),i);if(d<t.EFFECTIVE_DATE)continue;const item=create('article','','seat');item.append(create('h3',d+' · '+t.LABELS[t.scheduleFor(d)]));for(const n of [1,2]){const a=history().find(x=>x.train_date===d&&x.train_no===n);item.append(create('p','Train '+n+': '+(a?name(a.member_id)+' / '+name(a.vip_member_id):'Pending Assignment'),'muted'));}const b=create('button','Plan '+d);b.onclick=async()=>{$('date').value=d;setupModes();await loadContext();render();};item.append(b);box.append(item);}}
+function renderSkips(){const box=$('vip-skips');box.replaceChildren();const ids=t.longestWait({members,history:history(),date:date()}).filter(id=>!t.eligibility({id,role:'vip',date:date(),mode:mode(),members,history:history(),exceptions:context?.exceptions||[]}).length||skipIds().includes(id)).slice(0,35);for(const id of ids){const lab=create('label'),input=create('input');input.type='checkbox';input.checked=skipIds().includes(id);input.onchange=()=>{const a=new Set(skipIds());if(input.checked)a.add(id);else a.delete(id);vipSkips.set(t.weekStart(date()),[...a]);};lab.append(input,document.createTextNode(name(id)));box.append(lab);}}
+function renderPublic(){const p=$('public');p.replaceChildren();const rows=history().map(x=>({...x,conductorName:name(x.member_id),vipName:name(x.vip_member_id)}));for(const s of t.calendarSlots(date(),rows,$('publicdate').value)){const box=create('article','','seat');box.append(create('h3','Train '+s.train_no),create('p',s.assignment?'Conductor: '+s.assignment.conductorName+' | VIP: '+s.assignment.vipName:'Pending Assignment','muted'));p.append(box);}}
+function seat(){const [n,role]=$('drawseat').value.split('/');return {n:+n,role};}
+function pool(){const {n,role}=seat();const selections=[...$('checks').querySelectorAll('input:checked')].map(x=>x.value);return t.roulettePool({kind:$('poolkind').value,selectedIds:selections,typedNames:$('names').value.split(/[,\n]+/),resolve,role,date:date(),members,history:history(),...extra(),reserved:reserved(n,role),excluded:unavailable.get(key(n,role))||[]});}
+function paint(ids){const c=$('wheel'),ctx=c.getContext('2d');ctx.clearRect(0,0,640,640);ctx.fillStyle='#123020';ctx.beginPath();ctx.arc(320,320,312,0,Math.PI*2);ctx.fill();if(!ids.length){ctx.fillStyle='#efcb7d';ctx.font='24px system-ui';ctx.textAlign='center';ctx.fillText('No eligible entrants',320,326);return;}const colors=['#305b42','#d1ae64','#46715a','#765e35','#224735','#b48c48'];ids.forEach((id,i)=>{const a=-Math.PI/2+i*Math.PI*2/ids.length,b=-Math.PI/2+(i+1)*Math.PI*2/ids.length;ctx.beginPath();ctx.moveTo(320,320);ctx.arc(320,320,308,a,b);ctx.closePath();ctx.fillStyle=colors[i%colors.length];ctx.fill();ctx.strokeStyle='#0c221b';ctx.lineWidth=2;ctx.stroke();ctx.save();ctx.translate(320,320);ctx.rotate((a+b)/2);ctx.textAlign='right';ctx.fillStyle=i%2===0?'#fff7e3':'#132218';ctx.font=`bold ${ids.length>16?16:22}px system-ui`;ctx.fillText(name(id).slice(0,20),287,7);ctx.restore();});ctx.beginPath();ctx.arc(320,320,31,0,Math.PI*2);ctx.fillStyle='#e9c77b';ctx.fill();}
+function updatePool(){if(spinning)return;$('custom').hidden=$('poolkind').value==='all';const p=pool();$('poolinfo').textContent=p.eligible.length+' eligible · '+p.rejected.length+' excluded'+(p.unknown.length?' · '+p.unknown.length+' unresolved names':'');const e=$('poolerrors');e.replaceChildren();for(const r of p.rejected)e.append(create('div',name(r.id)+': '+r.reasons.join('; ')));for(const n of p.unknown)e.append(create('div','Unresolved: '+n));$('wheel').style.transition='none';$('wheel').style.transform='rotate(0deg)';angle=0;paint(p.eligible);const {n,role}=seat();$('spin').disabled=!p.eligible.length||!!current(n,role)||!!existing().find(a=>a.train_no===n);$('redraw').disabled=!value(n,role)||!!existing().find(a=>a.train_no===n);}
+function spin(redraw=false){if(spinning)return;const {n,role}=seat(),previous=redraw?value(n,role):null;let reason='';if(redraw){if(!previous)return;reason=prompt('Why is '+name(previous)+' unavailable?')?.trim()||'';if(!reason)return;const k=key(n,role);unavailable.set(k,[...(unavailable.get(k)||[]),previous]);}const p=pool();if(!p.eligible.length){$('winner').textContent='No eligible entrants. Leave seat pending.';if(redraw)set(n,role,null);render();return;}const winner=t.drawWinner({eligible:p.eligible});const record=t.recordDraw({date:date(),train_no:n,role,pool:p.eligible,winner,previousWinner:previous,reason});drawHistory.push(record);const idx=p.eligible.indexOf(winner);paint(p.eligible);spinning=true;for(const id of ['date','mode','poolkind','drawseat','names','spin','redraw'])$(id).disabled=true;for(const x of $('checks').querySelectorAll('input'))x.disabled=true;render();$('winner').textContent='Drawing…';const target=360*5+360-(idx+.5)*360/p.eligible.length;$('wheel').style.transition='transform 1.8s cubic-bezier(.12,.75,.12,1)';requestAnimationFrame(()=>{$('wheel').style.transform='rotate('+target+'deg)';angle=target;});setTimeout(()=>{set(n,role,winner);spinning=false;for(const id of ['date','mode','poolkind','drawseat','names'])$(id).disabled=false;for(const x of $('checks').querySelectorAll('input'))x.disabled=false;$('winner').textContent='Winner: '+name(winner)+(redraw?' (redraw: '+reason+')':'');$('drawlog').prepend(create('div','Train '+n+' '+role+': '+name(winner)+' · '+p.eligible.length+' entrants'+(redraw?' · '+reason:'')));const idx=t.ROULETTE_SEQUENCE.findIndex(x=>x.train_no===n&&x.role===role);const next=t.ROULETTE_SEQUENCE[idx+1];if(next)$('drawseat').value=next.train_no+'/'+next.role;render();},1850);}
+function buildChecks(){$('checks').replaceChildren();for(const m of members){if(m.archived_at||t.R4_ROSTER.some(r=>r.memberId===m.id))continue;const lab=create('label'),input=create('input');input.type='checkbox';input.value=m.id;lab.append(input,document.createTextNode(m.display_name));$('checks').append(lab);}}buildChecks();
+$('date').onchange=async()=>{setupModes();$('notice').textContent='';await loadContext();render()};$('mode').onchange=render;$('publicdate').onchange=renderPublic;$('poolkind').onchange=updatePool;$('drawseat').onchange=updatePool;$('names').oninput=updatePool;$('checks').onchange=updatePool;$('spin').onclick=()=>spin();$('redraw').onclick=()=>spin(true);$('recommend').onclick=()=>{if(loading||connected&&!context)return;const a=getAdvice();for(const s of a.slots)if(!s.saved){set(s.train_no,'conductor',s.member_id);set(s.train_no,'vip',s.vip_member_id);}$('notice').textContent=a.unfilled.length?'Some seats could not be filled. Review eligibility.':'Suggestions ready for review.';const r=$('reasons');r.replaceChildren();for(const s of a.skipped)r.append(create('div',name(s.id)+' · '+s.role+': '+s.reasons.join('; ')));render()};$('rotation').onclick=()=>{const list=$('rotation-list');list.replaceChildren();let ledger=[...history()];for(let i=0;i<28;i++){const d=t.shift(date(),i);if(t.scheduleFor(d)!=='r4')continue;const a=t.recommendDay({date:d,mode:'r4',members,history:ledger,existing:ledger.filter(x=>x.train_date===d&&x.train_no),exceptions:context?.exceptions||[]});for(const s of a.slots){list.append(create('p',d+' · Train '+s.train_no+': '+name(s.member_id)+' / '+name(s.vip_member_id)));if(!s.saved&&s.member_id&&s.vip_member_id)ledger.push({...s,train_date:d,source:'r4'});}}};const requested=new URLSearchParams(location.search).get('date');if(requested&&t.isValidDate(requested)&&requested>=t.EFFECTIVE_DATE)$('date').value=requested;setupModes();if(connected){members=[];byId=new Map();rank=[];sampleHistory=[];buildChecks();await loadContext();}render();
+
+</script></html>

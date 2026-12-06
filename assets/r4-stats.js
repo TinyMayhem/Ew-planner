@@ -824,7 +824,7 @@ function trainCalendar(){
   for(let d=0;d<7;d++){
    const date=trainAddDays(range.start,w*7+d),td=text('td',null,'train-cell'),current=schedule.get(date)||[];
    const dateBtn=text('button',date.slice(5),'train-date-button');dateBtn.type='button';dateBtn.title='Select '+date+' for train planning';
-   dateBtn.addEventListener('click',()=>{$('train-date').value=date;const slot=current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d];$('train-slot').value=slot;$('train-source').value=inferTrainMode(slot,current[0]?.source);opt('train-member',true);opt('train-vip',true);candidates();eligibilityWarnings();$('train-date').scrollIntoView({block:'center'})});
+   dateBtn.addEventListener('click',()=>{if(date>='2026-12-07'){location.href='/double-train-preview.html?connected=1&date='+date;return;}$('train-date').value=date;const slot=current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d];$('train-slot').value=slot;$('train-source').value=inferTrainMode(slot,current[0]?.source);opt('train-member',true);opt('train-vip',true);candidates();eligibilityWarnings();$('train-date').scrollIntoView({block:'center'})});
    td.append(dateBtn,text('small',current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d],'train-type'));
    for(const award of current){
     const item=text('div',null,'train-entry'+(award.legacy?' train-archive-entry':'')+(isR4Train(award)?' train-r4-entry':''));
@@ -840,7 +840,7 @@ function trainCalendar(){
     if(issues.length){item.classList.add('train-entry-warning');item.append(text('small','⚠ Review repeat recipient','train-issue'));stageIssues.push(...issues)}
     td.append(item);
    }
-   if(!current.length)td.append(text('small','Unassigned','train-unassigned'));
+   if(date>='2026-12-07'){for(const n of [1,2])if(!current.some(a=>(Number((a.slot||'').match(/^Train ([12])\b/i)?.[1])||1)===n))td.append(text('small','Train '+n+' · Pending Assignment','train-unassigned'));}else if(!current.length)td.append(text('small','Unassigned','train-unassigned'));
    row.append(td);
   }
   tbody.append(row);
@@ -1046,7 +1046,7 @@ function wire(){
  $('train-date').addEventListener('change',()=>{const date=$('train-date').value;if(!validDate(date))return;const stage=stageForDate(date);const label=trainLabelForDate(stage,date);if(label){$('train-slot').value=label;$('train-source').value=inferTrainMode(label)}if(stage!==state.trainStage){state.trainStage=stage;$('train-stage').value=String(stage);load()}else{opt('train-member',true);opt('train-vip',true);candidates();eligibilityWarnings()}});
  $('train-ds-team').addEventListener('change',()=>{updateDsTrainSlot();setConductorSelection('');void candidates()});
  $('train-member').addEventListener('change',()=>{showVipAdvice(state.advice,{autoSelect:!!state.advice?.scoreRanked});eligibilityWarnings()});$('train-vip').addEventListener('change',eligibilityWarnings);$('train-vip-mode').addEventListener('change',()=>{candidates();eligibilityWarnings()});$('train-slot').addEventListener('change',()=>{candidates();eligibilityWarnings()});
- $('award').addEventListener('click',()=>{const mode=$('train-source').value,source=mode==='never'&&/^r4/i.test($('train-slot').value)?'r4':mode==='never'?'manual':mode,date=$('train-date').value,id=$('train-member').value,vipId=$('train-vip').value,reason=$('train-reason').value.trim();
+ $('award').addEventListener('click',()=>{if($('train-date').value>='2026-12-07'){location.href='/double-train-preview.html?connected=1&date='+$('train-date').value;return;}const mode=$('train-source').value,source=mode==='never'&&/^r4/i.test($('train-slot').value)?'r4':mode==='never'?'manual':mode,date=$('train-date').value,id=$('train-member').value,vipId=$('train-vip').value,reason=$('train-reason').value.trim();
   if(!id||!vipId||!date||id===vipId){notice('Select a date and two different members: conductor and VIP.',true);return}
    if(departedOn(id,date)||departedOn(vipId,date)){notice('A selected player is no longer in UTW. Choose an active member for this date.',true);return}
   const advice=state.advice?.date===date&&state.advice?.mode===mode&&state.advice?.vipMode===$('train-vip-mode').value?state.advice:null;

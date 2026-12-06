@@ -46,12 +46,13 @@ export async function GET(request){if(new URL(request.url).searchParams.get('arc
  const actualDates=new Set(records.map(r=>r.train_date));
  // The R4 Train Desk wins when a schedule date has been replaced or updated.
  // Old screenshot entries remain available until a final assignment is recorded.
- const actual=records.map(r=>({
-  date:r.train_date,slot:r.slot,member:names.get(r.member_id)||'Former member',
+ const today=new Date(Date.now()-2*3600000).toISOString().slice(0,10);
+ const actual=records.filter(r=>r.train_date<=today).map(r=>({
+  date:r.train_date,train_no:r.train_date>='2026-12-07'?(Number((r.slot||'').match(/^Train ([12])\b/i)?.[1])||1):1,slot:r.slot,member:names.get(r.member_id)||'Former member',
   vip:r.vip_member_id?(names.get(r.vip_member_id)||'Former member'):'Not recorded',
   season:r.season_id,source:r.source,stage:stageForDate(r.train_date)
  }));
- const history=legacy.filter(r=>!actualDates.has(r.train_date)).map(r=>({
+ const history=legacy.filter(r=>r.train_date<=today&&!actualDates.has(r.train_date)).map(r=>({
   date:r.train_date,slot:r.selection_label,member:r.driver_name,vip:r.vip_name,
   season:stageForDate(r.train_date)<13?'history-2026':'post-s5',source:r.source,stage:stageForDate(r.train_date)
  }));
@@ -67,7 +68,7 @@ export async function GET(request){if(new URL(request.url).searchParams.get('arc
  }
  const admin=validSession(request.headers.get('cookie'));
  return json({ready:true,admin,...publicBoard(board,admin)});}catch(error){console.error('UTW buddy read failed:',error.message);return json({ready:false,error:'The shared board is temporarily unavailable. Try again.'},503);}}
-export async function POST(request){if(new URL(request.url).searchParams.get('arcade')==='1')return arcadePOST(request);if(!configured())return json({error:'Buddy signup is not open yet. Your submission has not been saved.'},503);const origin=request.headers.get('origin');if(!origin||origin!==new URL(request.url).origin)return json({error:'Request must come from the UTW site.'},403);if(!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'JSON request required.'},415);let body;try{const text=await request.text();if(text.length>12000)return json({error:'Submission is too large.'},413);body=JSON.parse(text);}catch{return json({error:'Invalid submission.'},400);}try{
+export async function POST(request){if(process.env.VERCEL_ENV==='preview')return json({error:'Preview is read-only.'},403);if(new URL(request.url).searchParams.get('arcade')==='1')return arcadePOST(request);if(!configured())return json({error:'Buddy signup is not open yet. Your submission has not been saved.'},503);const origin=request.headers.get('origin');if(!origin||origin!==new URL(request.url).origin)return json({error:'Request must come from the UTW site.'},403);if(!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'JSON request required.'},415);let body;try{const text=await request.text();if(text.length>12000)return json({error:'Submission is too large.'},413);body=JSON.parse(text);}catch{return json({error:'Invalid submission.'},400);}try{
  if(await limited(request,['login','pageLogin'].includes(body.action)?'login':'write',['login','pageLogin'].includes(body.action)?10:60))return json({error:'Too many attempts. Try again in 15 minutes.'},429);
  const cookieAttributes='; HttpOnly; SameSite=Strict; Path=/'+(new URL(request.url).protocol==='https:'?'; Secure':'');
  if(body.action==='pageLogin'){if(!pagePasswordOK(body.password))return json({error:'Incorrect page password.'},401);return json({ok:true},200,{'Set-Cookie':'utw_page='+sessionToken('page')+'; Max-Age=28800'+cookieAttributes});}

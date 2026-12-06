@@ -296,7 +296,7 @@ export async function GET(request){
     list('utw_stat_members',{select:'id,display_name,archived_at',order:'display_name.asc',limit:'1000'}),
     list('utw_stat_aliases',{select:'alias_key,alias,member_id',limit:'3000'}),
     list('utw_stat_train_legacy',{select:'train_date,driver_name,vip_name,source,selection_label',order:'train_date.desc',limit:'1500'}),
-    list('utw_stat_awards',{select:'train_date,member_id,vip_member_id,source,slot',order:'train_date.desc',limit:'1500'}),
+    list('utw_stat_awards',{select:'id,train_date,member_id,vip_member_id,source,slot,season_id',order:'train_date.desc',limit:'1500'}),
     list('utw_stat_exceptions',{select:'member_id,scope,starts_on,ends_on,reason,active',active:'eq.true',limit:'1000'})
    ]);
    if(![members,aliases,legacy,awards,exceptions].every(Array.isArray))throw Error('Incomplete train records');
@@ -306,7 +306,7 @@ export async function GET(request){
    if(mode==='vs'||mode==='donations'){
     const metric=mode==='vs'?'vs_weekly':'donations_weekly';
     const saturdayVs=mode==='vs'&&new Date(date+'T00:00:00Z').getUTCDay()===6;
-    const reportWeek=saturdayVs?monday:dateAdd(monday,-7);
+    const reportWeek=(saturdayVs||q.get('double_train')==='1'&&mode==='vs')?monday:dateAdd(monday,-7);
     // Alliance Duel is now the primary source. R4 uploads are historical fallback only.
     if(utwConfigured()){
      try{
@@ -373,8 +373,12 @@ export async function GET(request){
      rosterDate=report.rosterDate||null;
     }
    }
-   const r4MemberIds=(mode==='r4'||isTopDonationTrain(mode,slot))?[...utwR4Membership(members)]:[];
+   const r4MemberIds=(q.get('double_train')==='1'||mode==='r4'||isTopDonationTrain(mode,slot))?[...utwR4Membership(members)]:[];
    const adviceInput={date,mode,slot,vipMode,members,aliases,legacy,awards,exceptions,scoreboard,scoreDate,dsEvent,rosterIds,rosterDate,vsRecordCounts,r4MemberIds};
+   if(q.get('double_train')==='1'){
+    if(date<'2026-12-07')return json({error:'Use the historical calendar before cutover'},400);
+    return json({sandbox:true,members,aliases,legacy,awards,exceptions,scoreboard,scoreDate,scoreSourceNote,dsTeamReports,rosterIds,rosterDate,vsRecordCounts,r4MemberIds});
+   }
    const advice=buildTrainAdvice({...adviceInput,dsTeam:mode==='ds'?dsTeam:null,
     dsTeamRows:mode==='ds'?dsTeamReports.find(r=>r.team===dsTeam)||null:null});
    if(mode==='ds'){
@@ -465,6 +469,7 @@ async function dsUpload(form,request){
  return json({ok:true,id:created[0].id},201);
 }
 export async function POST(request){
+ if(process.env.VERCEL_ENV==='preview')return json({error:'Preview is read-only. Train changes are saved only in the sandbox.'},403);
  if(new URL(request.url).searchParams.get('daily_checklist')==='1')return checklistPost(request);
  if(new URL(request.url).searchParams.get('view')==='polls_api')return pollsPost(request);
  if(!await authorizedAccess(request))return json({error:'R4 sign-in required'},401);
