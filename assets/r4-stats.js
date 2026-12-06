@@ -828,14 +828,14 @@ function trainCalendar(){
    td.append(dateBtn,text('small',current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d],'train-type'));
    for(const award of current){
     const item=text('div',null,'train-entry'+(award.legacy?' train-archive-entry':'')+(isR4Train(award)?' train-r4-entry':''));
-    item.append(text('strong','D: '+(award.legacy?displayTrainName(award.driverName):award.driverName)),text('span','VIP: '+(award.legacy?displayTrainName(award.vipName):award.vipName)));
+    if(award.train_date>='2026-12-07')item.append(text('small',award.slot,'train-type'));item.append(text('strong','D: '+(award.legacy?displayTrainName(award.driverName):award.driverName)),text('span','VIP: '+(award.legacy?displayTrainName(award.vipName):award.vipName)));
     if(award.legacy)item.append(text('small','Spreadsheet history','train-archive-note'));
     if(isR4Train(award))item.append(text('small','R4 train · separate eligibility','train-archive-note'));
     if(award.notes)item.append(text('small',award.notes,'train-archive-note'));
     if(award.originalDriverName&&award.originalDriverName!==award.driverName)item.append(text('small','Originally: '+award.originalDriverName,'train-archive-note'));
     if(award.replacementReason)item.append(text('small','Change: '+award.replacementReason,'train-archive-note'));
     if(award.legacy){const edit=text('button','Edit conductor / VIP','stat-button train-edit-button');edit.type='button';edit.addEventListener('click',()=>openLegacyTrainEditor(award,item));item.append(edit)}
-    const previous=entries.filter(a=>a.train_date<award.train_date);
+    const previous=entries.filter(a=>award.train_date>='2026-12-07'?a.id!==award.id:a.train_date<award.train_date);
     const issues=trainWarnings(previous,award,labelForTrainKey);
     if(issues.length){item.classList.add('train-entry-warning');item.append(text('small','⚠ Review repeat recipient','train-issue'));stageIssues.push(...issues)}
     td.append(item);

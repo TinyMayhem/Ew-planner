@@ -1,5 +1,6 @@
 
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash,randomUUID,randomInt} from 'node:crypto';
+import doubleTrain from '../lib/double-train-rules.mjs';
 import {checklistGet,checklistPost} from '../lib/daily-checklist-handler.mjs';
 import {authorizedAccess} from './r4-planner.mjs';
 import {sessionUser} from '../lib/r4-auth.mjs';
@@ -41,11 +42,65 @@ async function db(path,options={}){
 }
 const urlParams=(obj)=>new URLSearchParams(obj).toString();
 async function list(table,params){return db(table+'?'+urlParams(params))}
+async function listAllTrainRows(table,params){const out=[];for(let offset=0;offset<20000;offset+=500){const page=await list(table,{...params,limit:'500',offset:String(offset)});if(!Array.isArray(page))throw Error('Incomplete train data');out.push(...page);if(page.length<500)return out;}throw Error('Train history is too large; contact administrator');}
 async function insert(table,data){const rows=await db(table,{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(data)});return rows}
 // Train eligibility uses explicit verified player identities, not R4 login accounts.
 function utwR4Membership(members){
  return currentTrainR4Ids(members);
 }
+
+const trainNoOf=row=>row.train_date>=doubleTrain.EFFECTIVE_DATE?Number(String(row.slot||'').match(/^Train ([12])\b/i)?.[1])||null:null;
+const trainAwardFields='id,train_date,slot,source,member_id,vip_member_id,season_id';
+const doubleLeadershipIds=()=>new Set(doubleTrain.R4_ROSTER.map(r=>r.memberId));
+async function doubleTrainLedger(){
+ const [members,aliases,awards,legacy,exceptions]=await Promise.all([
+  list('utw_stat_members',{select:'id,display_name,archived_at',order:'id.asc',limit:'1000'}),
+  listAllTrainRows('utw_stat_aliases',{select:'alias_key,alias,member_id',order:'alias_key.asc'}),
+  listAllTrainRows('utw_stat_awards',{select:trainAwardFields,order:'id.asc'}),
+  listAllTrainRows('utw_stat_train_legacy',{select:'train_date,driver_name,vip_name,source,selection_label',order:'train_date.asc'}),
+  listAllTrainRows('utw_stat_exceptions',{select:'member_id,scope,starts_on,ends_on,reason,active',active:'eq.true',order:'id.asc'})
+ ]);
+ const resolve=doubleTrain.makeNameResolver(members,aliases);
+ const merged=doubleTrain.mergeHistory({awards:awards.map(a=>({...a,train_no:trainNoOf(a)})),legacy,resolve});
+ if(merged.needsReconciliation.length||awards.some(a=>a.train_date>=doubleTrain.EFFECTIVE_DATE&&!trainNoOf(a)))throw Error('Unreconciled future train records; contact an R4 administrator');
+ return {members,aliases,awards,exceptions,history:merged.history};
+}
+function doubleSlot(date,no,mode){const label={ds:'DS Team '+(no===1?'A':'B'),donations:'Top Donations',never:'Never Had / Wait',r4:'R4/5 Rotation',roulette:'Roulette',vs:'Weekly VS',manual:'VS Save-week alternative'}[mode];return 'Train '+no+' · '+(no===1?'00:00':'12:00')+' ST · '+label;}
+async function writeDoubleTrain(request,body){
+ const actor=await sessionUser(request);
+ if(actor?.role==='von')return json({error:'UTW R4 access required'},403);
+ const date=body.train_date,no=body.train_no,mode=body.mode,op=body.action==='double_train_delete'?'delete':'save';
+ if(!isoDate(date)||date<doubleTrain.EFFECTIVE_DATE||![1,2].includes(no)||!['ds','donations','never','r4','roulette','vs','manual'].includes(mode)||(doubleTrain.scheduleFor(date)!==mode&&!(doubleTrain.scheduleFor(date)==='vs'&&mode==='manual')))return json({error:'Choose a valid train date, seat and category'},400);
+ const id=body.id||null;
+ if(id&&!uuid(id))return json({error:'Invalid train ID'},400);
+ const data=await doubleTrainLedger(),previous=id?data.awards.find(a=>a.id===id):null;
+ if(id&&(!previous||previous.train_date!==date||trainNoOf(previous)!==no||previous.member_id!==body.previous_conductor||previous.vip_member_id!==body.previous_vip))return json({error:'Assignment changed. Refresh and try again.'},409);
+ if(op==='delete'&&!previous)return json({error:'Select an existing train'},400);
+ if(op==='save'){
+  if(!uuid(body.member_id)||!uuid(body.vip_member_id)||!body.confirmed_hive_rank)return json({error:'Confirm both members are in the hive, rank eligible and available before saving'},400);
+  const issues=doubleTrain.validateAssignment({assignment:{id,train_date:date,train_no:no,source:mode,member_id:body.member_id,vip_member_id:body.vip_member_id},members:data.members,history:data.history,exceptions:data.exceptions,r4Ids:doubleLeadershipIds()});
+  if(issues.length)return json({error:issues.join(' · ')},409);
+ }
+ const result=await db('rpc/utw_double_train_write',{method:'POST',body:JSON.stringify({p_op:op,p_expected:data.awards,p_id:id,p_date:date,p_slot:doubleSlot(date,no,mode),p_source:['never','roulette','manual'].includes(mode)?'manual':mode,p_conductor:body.member_id||null,p_vip:body.vip_member_id||null,p_reason:clean(body.reason,200),p_season:previous?.season_id||'post-s5',p_actor:String(actor?.username||'Shared R4').slice(0,80),p_actor_id:actor?.id||null})});
+ return json(result);
+}
+async function spinDoubleTrain(request,body){
+ const actor=await sessionUser(request);if(actor?.role==='von')return json({error:'UTW R4 access required'},403);
+ const date=body.date,no=body.train_no,role=body.role;
+ if(!isoDate(date)||date<doubleTrain.EFFECTIVE_DATE||doubleTrain.scheduleFor(date)!=='roulette'||![1,2].includes(no)||!['conductor','vip'].includes(role))return json({error:'Invalid roulette seat'},400);
+ const data=await doubleTrainLedger();
+ if(data.history.some(a=>a.train_date===date&&a.train_no===no))return json({error:'Train already saved; edit it first'},409);
+ const ids=value=>Array.isArray(value)?[...new Set(value.filter(uuid))].slice(0,1000):[];
+ const previous=body.previousWinner||null,reason=clean(body.reason,200);
+ if(previous&&(!uuid(previous)||!reason))return json({error:'A redraw needs a reason'},400);
+ const allowed=doubleTrain.roulettePool({kind:body.kind==='custom'?'custom':'all',selectedIds:ids(body.selectedIds),typedNames:Array.isArray(body.typedNames)?body.typedNames.filter(x=>typeof x==='string').slice(0,1000):[],resolve:doubleTrain.makeNameResolver(data.members,data.aliases),role,date,members:data.members,history:data.history,exceptions:data.exceptions,r4Ids:doubleLeadershipIds(),reserved:ids(body.reserved),excluded:[...ids(body.excluded),...(previous?[previous]:[])],vipSkips:ids(body.vipSkips)});
+ if(!allowed.eligible.length)return json({error:'No eligible entrants. Leave the seat pending.'},409);
+ const winner=doubleTrain.drawWinner({eligible:allowed.eligible,randomIndex:randomInt});
+ const record=doubleTrain.recordDraw({date,train_no:no,role,pool:allowed.eligible,winner,previousWinner:previous,reason,actor:actor?.username||'Shared R4'});
+ await recordAudit(request,'roulette_draw',record,false);
+ return json({winner,pool:allowed.eligible,record});
+}
+
 async function donationR4Conflict(source,slot,conductorId,vipId){
  if(!isTopDonationTrain(source,slot))return '';
  const members=await list('utw_stat_members',{select:'id,display_name,archived_at',limit:'1000'});
@@ -376,8 +431,10 @@ export async function GET(request){
    const r4MemberIds=(q.get('double_train')==='1'||mode==='r4'||isTopDonationTrain(mode,slot))?[...utwR4Membership(members)]:[];
    const adviceInput={date,mode,slot,vipMode,members,aliases,legacy,awards,exceptions,scoreboard,scoreDate,dsEvent,rosterIds,rosterDate,vsRecordCounts,r4MemberIds};
    if(q.get('double_train')==='1'){
+    const actor=await sessionUser(request);if(actor?.role==='von')return json({error:'UTW R4 access required'},403);
     if(date<'2026-12-07')return json({error:'Use the historical calendar before cutover'},400);
-    return json({sandbox:true,members,aliases,legacy,awards,exceptions,scoreboard,scoreDate,scoreSourceNote,dsTeamReports,rosterIds,rosterDate,vsRecordCounts,r4MemberIds});
+    const data=await doubleTrainLedger();
+    return json({writable:process.env.VERCEL_ENV==='production',members:data.members,aliases:data.aliases,legacy:[],awards:data.history,exceptions:data.exceptions,scoreboard,scoreDate,scoreSourceNote,dsTeamReports,rosterIds,rosterDate,vsRecordCounts,r4MemberIds:doubleTrain.R4_ROSTER.map(x=>x.memberId)});
    }
    const advice=buildTrainAdvice({...adviceInput,dsTeam:mode==='ds'?dsTeam:null,
     dsTeamRows:mode==='ds'?dsTeamReports.find(r=>r.team===dsTeam)||null:null});
@@ -489,6 +546,8 @@ export async function POST(request){
   if(raw.length>150000)return json({error:'Request too large'},413);
   const body=JSON.parse(raw);
   switch(body.action){
+   case 'double_train_save': case 'double_train_delete': return await writeDoubleTrain(request,body);
+   case 'double_train_draw': return await spinDoubleTrain(request,body);
    case 'ds_podium_team':{
     const actor=await sessionUser(request);
     if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
@@ -765,6 +824,7 @@ export async function POST(request){
     return json({ok:true});
    }
    case 'award':{
+    if(isoDate(body.train_date)&&body.train_date>=doubleTrain.EFFECTIVE_DATE)return json({error:'Use the Double Train Desk for December 7 onward'},400);
     const season=body.season_id||'post-s5';if(!/^[a-z0-9-]{2,30}$/.test(season)||(await list('utw_stat_seasons',{select:'id',id:'eq.'+season,limit:'1'})).length!==1)return json({error:'Invalid season'},400);
     if(!isoDate(body.train_date)||!uuid(body.member_id)||!uuid(body.vip_member_id)||body.member_id===body.vip_member_id||!['ds','donations','vs','manual','r4'].includes(body.source)||!name(body.slot)||name(body.slot).length>50)return json({error:'Choose different conductor and VIP members, a valid date, source and train slot'},400);
     const donorConflict=await donationR4Conflict(body.source,body.slot,body.member_id,body.vip_member_id);
@@ -777,6 +837,7 @@ export async function POST(request){
     if(!uuid(body.id)||!uuid(body.member_id)||!uuid(body.vip_member_id)||body.member_id===body.vip_member_id)return json({error:'Choose different valid conductor and VIP members'},400);
     const old=await list('utw_stat_awards',{select:'*',id:'eq.'+body.id,limit:'1'});
     if(old.length!==1)return json({error:'Train assignment not found'},404);
+    if(old[0].train_date>=doubleTrain.EFFECTIVE_DATE)return json({error:'Edit new assignments through the Double Train Desk'},400);
     const donorConflict=await donationR4Conflict(old[0].source,old[0].slot,body.member_id,body.vip_member_id);
     if(donorConflict)return json({error:donorConflict},400);
     const editReason=clean(body.reason,200);
@@ -817,6 +878,7 @@ export async function POST(request){
     if(!uuid(body.id))return json({error:'Invalid train assignment'},400);
     const old=await list('utw_stat_awards',{select:'*',id:'eq.'+body.id,limit:'1'});
     if(old.length!==1)return json({error:'Train assignment not found'},404);
+    if(old[0].train_date>=doubleTrain.EFFECTIVE_DATE)return json({error:'Remove new assignments through the Double Train Desk'},400);
     await del('utw_stat_awards',{id:'eq.'+body.id});
     await recordAudit(request,'delete_award',{row:old[0],date:old[0].train_date,slot:old[0].slot},true);
     return json({ok:true});

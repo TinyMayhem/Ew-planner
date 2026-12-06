@@ -57,7 +57,7 @@ export async function GET(request){if(new URL(request.url).searchParams.get('arc
   season:stageForDate(r.train_date)<13?'history-2026':'post-s5',source:r.source,stage:stageForDate(r.train_date)
  }));
  const trains=[...actual,...history].sort((a,b)=>a.date.localeCompare(b.date)||a.slot.localeCompare(b.slot));
- const stages=[...new Set([...trains.map(r=>r.stage),...Array.from({length:10},(_,i)=>i+7)])].sort((a,b)=>b-a).map(stageRange);
+ const stages=[...new Set([...trains.map(r=>r.stage),...Array.from({length:10},(_,i)=>i+7),stageForDate(today),Math.min(40,stageForDate(today)+1)])].sort((a,b)=>b-a).map(stageRange);
  // Do not expose private VS scores, reasons for replacements or R4 audit fields.
  return json({ready:true,trains,stages,seasons:[{id:'history-2026',label:'Stages 7–12 · Historical train archive'},...seasons]});
  }const {board}=await readBoard();

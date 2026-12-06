@@ -38,6 +38,16 @@ export function isR4Train(award){
 export function trainWarnings(awards,proposed,displayName=id=>id){
  const {train_date,member_id,vip_member_id,source,slot,id:editingId}=proposed;
  if(!train_date||(!member_id&&!vip_member_id))return [];
+ if(train_date>='2026-12-07'){
+  const warnings=[],monday=weekStart(train_date),sunday=addDays(monday,6),month=train_date.slice(0,7),category=a=>{const s=String(a.source||''),l=String(a.slot||'').toLowerCase();if(/never had|no train|r4 vote|participation/.test(l))return 'never';if(['ds','donations','vs','r4'].includes(s))return s;if(a.train_date>='2026-12-07'&&s==='manual'&&new Date(a.train_date+'T00:00:00Z').getUTCDay()===0)return 'vs';if(/roulette|rylis.{0,3}choice/.test(l))return 'roulette';return null;};
+  const valid=id=>id&&String(id).trim().toLowerCase()!=='not recorded';const lane=category(proposed);
+  for(const a of awards){if(a.id===editingId)continue;const week=a.train_date>=monday&&a.train_date<=sunday;
+   for(const id of [member_id,vip_member_id])if(valid(id)&&a.train_date===train_date&&(a.member_id===id||a.vip_member_id===id))warnings.push(displayName(id)+' already has a seat today.');
+   if(valid(member_id)&&a.member_id===member_id){if(week)warnings.push(displayName(member_id)+' already conducted this server week.');if(lane&&lane!=='r4'&&category(a)===lane&&a.train_date.slice(0,7)===month)warnings.push(displayName(member_id)+' already conducted this category this calendar month.');}
+   if(valid(vip_member_id)&&a.vip_member_id===vip_member_id&&week)warnings.push(displayName(vip_member_id)+' already received VIP this server week.');
+  }
+  if(valid(member_id)&&member_id===vip_member_id)warnings.push('Select different conductor and VIP members.');return [...new Set(warnings)];
+ }
  const stage=stageForDate(train_date),range=stageRange(stage),weeklyStart=weekStart(train_date);
  const weeklyEnd=addDays(weeklyStart,6),r4Lane=isR4Train(proposed),warnings=[];
  const sameStage=awards.filter(a=>a.id!==editingId&&
