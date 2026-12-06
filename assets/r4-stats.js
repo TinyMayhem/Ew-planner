@@ -171,6 +171,7 @@ async function refreshDuelOverview(week){
 function showTab(tab){
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  document.querySelectorAll('.stat-tab').forEach(p=>p.hidden=p.id!=='tab-'+tab);
+ if(tab==='trains')document.dispatchEvent(new CustomEvent('utw-double-train-activate'));
 }
 function renderMissingVs(){
  const root=$('vs-missing-daily');root.replaceChildren();
@@ -824,7 +825,7 @@ function trainCalendar(){
   for(let d=0;d<7;d++){
    const date=trainAddDays(range.start,w*7+d),td=text('td',null,'train-cell'),current=schedule.get(date)||[];
    const dateBtn=text('button',date.slice(5),'train-date-button');dateBtn.type='button';dateBtn.title='Select '+date+' for train planning';
-   dateBtn.addEventListener('click',()=>{if(date>='2026-12-07'){location.href='/double-train-preview.html?connected=1&date='+date;return;}$('train-date').value=date;const slot=current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d];$('train-slot').value=slot;$('train-source').value=inferTrainMode(slot,current[0]?.source);opt('train-member',true);opt('train-vip',true);candidates();eligibilityWarnings();$('train-date').scrollIntoView({block:'center'})});
+   dateBtn.addEventListener('click',()=>{if(date>='2026-12-07'){document.dispatchEvent(new CustomEvent('utw-double-train-plan',{detail:{date}}));return;}$('historical-train-scheduler').open=true;$('train-date').value=date;const slot=current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d];$('train-slot').value=slot;$('train-source').value=inferTrainMode(slot,current[0]?.source);opt('train-member',true);opt('train-vip',true);candidates();eligibilityWarnings();$('train-date').scrollIntoView({block:'center'})});
    td.append(dateBtn,text('small',current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d],'train-type'));
    for(const award of current){
     const item=text('div',null,'train-entry'+(award.legacy?' train-archive-entry':'')+(isR4Train(award)?' train-r4-entry':''));
@@ -856,7 +857,7 @@ function trainHistory(){
  const root=$('train-history');root.replaceChildren();if(!state.data.awards.length){root.append(elEmpty('The spreadsheet archive is displayed above. No editable train assignments have been added for this Stage.'));return}
  for(const award of state.data.awards){const row=text('div',null,'stat-row');row.append(text('strong',award.train_date+' · '+award.slot+' · Conductor: '+memberName(award.member_id)+' · VIP: '+(award.vip_member_id?memberName(award.vip_member_id):'Not recorded')));row.append(text('p',award.source.toUpperCase()+(award.reason?' · '+award.reason:''),'stat-muted'));
   const edit=text('button','Edit conductor / VIP','stat-button');edit.type='button';edit.addEventListener('click',()=>{
-   const existing=row.querySelector('.train-edit');if(existing){existing.remove();return}
+   if(award.train_date>='2026-12-07'){const trainNo=Number(String(award.slot||'').match(/^Train ([12])\b/i)?.[1]);document.dispatchEvent(new CustomEvent('utw-double-train-plan',{detail:{date:award.train_date,trainNo}}));return;}const existing=row.querySelector('.train-edit');if(existing){existing.remove();return}
    const fields=text('div',null,'train-edit stat-fields');
    const makePicker=(labelText,selected)=>{const label=text('label',labelText),select=document.createElement('select');select.append(new Option('Choose active member…',''));for(const m of members())select.append(new Option(m.display_name,m.id));if(selected)select.value=selected;label.append(select);fields.append(label);return select};
    const conductor=makePicker('Conductor',award.member_id);
@@ -866,7 +867,7 @@ function trainHistory(){
    save.addEventListener('click',()=>{if(!conductor.value||!vip.value||conductor.value===vip.value){notice('Choose two different members for conductor and VIP.',true);return}if(conductor.value!==award.member_id&&!reason.value.trim()){notice('Please give a reason for changing the conductor.',true);return}const proposed={id:award.id,train_date:award.train_date,member_id:legacyKey(memberName(conductor.value)),vip_member_id:legacyKey(memberName(vip.value)),source:award.source,slot:award.slot};const issues=trainWarnings(trainRecords().filter(a=>a.id!==award.id),proposed,labelForTrainKey);if(issues.length&&!confirm('Review train warnings before editing:\n\n'+issues.join('\n')+'\n\nSave the change anyway?'))return;action(()=>post({action:'update_award',id:award.id,member_id:conductor.value,vip_member_id:vip.value,reason:reason.value.trim()}),'Train conductor and VIP updated, with change reason saved.')});
    fields.append(save);row.append(fields);
   });row.append(edit);
-  const button=text('button','Remove mistaken assignment','stat-button');button.addEventListener('click',()=>{if(confirm('Delete this train assignment?'))action(()=>post({action:'delete_award',id:award.id}),'Assignment removed.')});row.append(button);root.append(row)
+  if(award.train_date<'2026-12-07'){const button=text('button','Remove mistaken assignment','stat-button');button.addEventListener('click',()=>{if(confirm('Delete this train assignment?'))action(()=>post({action:'delete_award',id:award.id}),'Assignment removed.')});row.append(button);}root.append(row)
  }
 }
 function render(){if(!state.data)return;overview();archive();imports();memberFields();dsHistory();void dsTeamBoards();void loadDsArchive();exceptionList();trainHistory();trainCalendar();candidates();eligibilityWarnings();trainHistoryChecker?.refresh()}
@@ -1004,11 +1005,12 @@ function wire(){
  trainHistoryChecker=initTrainHistoryChecker({getMembers:members,getAliases:selectionAliases});
  const today=serverToday(),week=monday(today);
  state.trainStage=stageForDate(today);for(let stage=7;stage<=30;stage++){const range=stageRange(stage);$('train-stage').append(new Option('Stage '+stage+' · '+range.start+' to '+range.end,stage))}$('train-stage').value=String(state.trainStage);
- $('week').value=week;$('ds-date').value=today;$('train-date').value=today;$('exception-start').value=today;$('exception-end').value=today;
- $('reload').addEventListener('click',load);
+ $('week').value=week;$('ds-date').value=today;$('train-date').value=today>='2026-12-07'?'2026-12-06':today;$('exception-start').value=today;$('exception-end').value=today;
+ $('reload').addEventListener('click',()=>{load();document.dispatchEvent(new CustomEvent('utw-double-train-refresh'));});
+ document.addEventListener('utw-double-train-saved',event=>{const d=event.detail?.date;if(validDate(d)){state.trainStage=stageForDate(d);$('train-stage').value=String(state.trainStage);}void load();});
  $('season').value='post-s5';$('season').addEventListener('change',load);
  $('season-report').addEventListener('click',async()=>{try{const response=await fetch('/api/r4-stats?report=1&season='+encodeURIComponent(state.season),{cache:'no-store'});const data=await response.json();if(!response.ok)throw Error(data.error||'Could not generate report');const columns=['member_name','vs_daily_total','vs_weekly_total','donations_total','recorded_vs_days','recorded_vs_weeks','trains_awarded'];const csv=[columns.join(','),...(data.rows||[]).map(row=>columns.map(k=>'\"'+String(row[k]??'').replaceAll('"','""')+'\"').join(','))].join('\r\n');const object=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=object;a.download='utw-season-report-'+state.season+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(object),1500);notice('Season report downloaded.')}catch(e){notice(e.message,true)}});
- $('week').addEventListener('change',()=>{$('train-date').value=$('week').value;$('ds-date').value=$('week').value;load()});
+ $('week').addEventListener('change',()=>{if($('week').value<'2026-12-07')$('train-date').value=$('week').value;$('ds-date').value=$('week').value;load()});
  $('ds-date').addEventListener('change',()=>void dsTeamBoards());
  $('ds-csv-date').value=today;
  $('ds-csv-preview').addEventListener('click',()=>void previewDsCsv());
@@ -1046,7 +1048,7 @@ function wire(){
  $('train-date').addEventListener('change',()=>{const date=$('train-date').value;if(!validDate(date))return;const stage=stageForDate(date);const label=trainLabelForDate(stage,date);if(label){$('train-slot').value=label;$('train-source').value=inferTrainMode(label)}if(stage!==state.trainStage){state.trainStage=stage;$('train-stage').value=String(stage);load()}else{opt('train-member',true);opt('train-vip',true);candidates();eligibilityWarnings()}});
  $('train-ds-team').addEventListener('change',()=>{updateDsTrainSlot();setConductorSelection('');void candidates()});
  $('train-member').addEventListener('change',()=>{showVipAdvice(state.advice,{autoSelect:!!state.advice?.scoreRanked});eligibilityWarnings()});$('train-vip').addEventListener('change',eligibilityWarnings);$('train-vip-mode').addEventListener('change',()=>{candidates();eligibilityWarnings()});$('train-slot').addEventListener('change',()=>{candidates();eligibilityWarnings()});
- $('award').addEventListener('click',()=>{if($('train-date').value>='2026-12-07'){location.href='/double-train-preview.html?connected=1&date='+$('train-date').value;return;}const mode=$('train-source').value,source=mode==='never'&&/^r4/i.test($('train-slot').value)?'r4':mode==='never'?'manual':mode,date=$('train-date').value,id=$('train-member').value,vipId=$('train-vip').value,reason=$('train-reason').value.trim();
+ $('award').addEventListener('click',()=>{if($('train-date').value>='2026-12-07'){document.dispatchEvent(new CustomEvent('utw-double-train-plan',{detail:{date:$('train-date').value}}));return;}const mode=$('train-source').value,source=mode==='never'&&/^r4/i.test($('train-slot').value)?'r4':mode==='never'?'manual':mode,date=$('train-date').value,id=$('train-member').value,vipId=$('train-vip').value,reason=$('train-reason').value.trim();
   if(!id||!vipId||!date||id===vipId){notice('Select a date and two different members: conductor and VIP.',true);return}
    if(departedOn(id,date)||departedOn(vipId,date)){notice('A selected player is no longer in UTW. Choose an active member for this date.',true);return}
   const advice=state.advice?.date===date&&state.advice?.mode===mode&&state.advice?.vipMode===$('train-vip-mode').value?state.advice:null;
@@ -1072,6 +1074,7 @@ function wire(){
  $('exception-save').addEventListener('click',()=>action(()=>post({action:'exception',member_id:$('exception-member').value,scope:$('exception-scope').value,starts_on:$('exception-start').value,ends_on:$('exception-end').value,reason:$('exception-reason').value}), 'Exception saved.'));
  initScreenshotWizard({getMembers:members,getAliases:selectionAliases,getSeason:()=>state.season,reload:load,submit:post,today:serverToday});
  if(new URLSearchParams(location.search).get('duel')==='1')showTab('duel');
+ else if(new URLSearchParams(location.search).get('trains')==='1')showTab('trains');
  load();
 }
 wire();
