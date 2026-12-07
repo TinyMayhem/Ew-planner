@@ -16,7 +16,7 @@ import {stageRange,stageForDate,weekStart} from '../assets/r4-train-rules.mjs';
 import {buildTrainAdvice,resolveNames,isTopDonationTrain} from '../lib/train-advice.mjs';
 import {currentTrainR4Ids} from '../lib/r4-train-roster.mjs';
 import {utwConfigured,utwScoreboard,utwWeeklyOverview,utwSaveDaily} from '../lib/utw-scores.mjs';
-import {saveContestStandings} from '../lib/vs-save-contest.mjs';
+import {saveContestStandings,rollSaveTies} from '../lib/vs-save-contest.mjs';
 import {GET as runDuelBackupCron} from '../lib/r4-duel-backup.mjs';
 import {latestThpSnapshotDate} from '../assets/r4-thp-roles.mjs';
 import {trainHistoryRows,memberTrainHistory,compareTrainWait} from '../lib/train-history-checker.mjs';
@@ -85,7 +85,40 @@ async function loadSaveContest({date,members,aliases}){
   for(const row of values){const id=aliasLookup.get(row.alias_key);if(id)rows.push({member_id:id,day_number:day,points:row.points});else data.unmatched.push(row.alias_key);}
  }
  const report=saveContestStandings(rows);
- return {...report,sources,unmatched:[...new Set(data.unmatched)],warnings:data.warnings,week:monday};
+ const fingerprint=createHash('sha256').update(JSON.stringify(report.standings.map(r=>[r.member_id,r.day2,r.day3,r.day4]))).digest('hex');
+ const tied=report.standings.some((r,i)=>i>0&&r.distance===report.standings[i-1].distance);
+ const tieOrder=tied&&!report.missingDays.length?await savedContestTieOrder(monday,fingerprint,report.standings):null;
+ return {...report,sources,unmatched:[...new Set(data.unmatched)],warnings:data.warnings,week:monday,fingerprint,tieOrder};
+}
+
+
+async function savedContestTieOrder(week,fingerprint,standings){
+ const records=await list('utw_stat_audit',{select:'id,details',action:'eq.vs_save_tie_roll','details->>week':'eq.'+week,'details->>fingerprint':'eq.'+fingerprint,order:'id.asc',limit:'1'});
+ const order=records[0]?.details?.order;
+ if(!Array.isArray(order)||order.length!==standings.length||new Set(order).size!==standings.length)return null;
+ const ids=new Map(standings.map(r=>[r.member_id,r.distance]));
+ if(order.some((id,i)=>!ids.has(id)||(i>0&&ids.get(order[i-1])>ids.get(id))))return null;
+ return order;
+}
+async function rollContestTies(request,body){
+ const actor=await sessionUser(request);
+ if(actor?.role==='von')return json({error:'UTW R4 access required'},403);
+ const date=body.date;
+ if(!isoDate(date)||date<doubleTrain.EFFECTIVE_DATE||doubleTrain.scheduleFor(date)!=='vs')return json({error:'Choose a Sunday contest date'},400);
+ const [members,aliases]=await Promise.all([
+  list('utw_stat_members',{select:'id,display_name,archived_at',limit:'1000'}),
+  listAllTrainRows('utw_stat_aliases',{select:'alias_key,alias,member_id',order:'alias_key.asc'})
+ ]);
+ const report=await loadSaveContest({date,members,aliases});
+ if(report.missingDays.length||report.fingerprint!==body.fingerprint)return json({error:'Contest scores changed or are incomplete. Refresh first.'},409);
+ if(!report.standings.some((r,i)=>i>0&&r.distance===report.standings[i-1].distance))return json({error:'There are no exact ties to roll.'},400);
+ if(report.tieOrder)return json({tieOrder:report.tieOrder,fingerprint:report.fingerprint});
+ const order=rollSaveTies(report.standings,n=>randomInt(n)).map(r=>r.member_id);
+ await recordAudit(request,'vs_save_tie_roll',{week:report.week,fingerprint:report.fingerprint,order,method:'equal-chance dice',target:21600000},false);
+ // Re-read the earliest recorded result, so concurrent rolls converge on the same order.
+ const tieOrder=await savedContestTieOrder(report.week,report.fingerprint,report.standings);
+ if(!tieOrder)throw Error('Could not verify the recorded contest tie order');
+ return json({tieOrder,fingerprint:report.fingerprint});
 }
 
 function doubleSlot(date,no,mode){const label={ds:'DS Team '+(no===1?'A':'B'),donations:'Top Donations',never:'Never Had / Wait',r4:'R4/5 Rotation',roulette:'Roulette',vs:'Weekly VS',save:'VS Save Contest',manual:'VS Save-week alternative'}[mode];return 'Train '+no+' · '+(no===1?'00:00':'12:00')+' ST · '+label;}
@@ -588,6 +621,7 @@ export async function POST(request){
   switch(body.action){
    case 'double_train_save': case 'double_train_delete': return await writeDoubleTrain(request,body);
    case 'double_train_draw': return await spinDoubleTrain(request,body);
+   case 'vs_save_tie_roll': return await rollContestTies(request,body);
    case 'ds_podium_team':{
     const actor=await sessionUser(request);
     if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);

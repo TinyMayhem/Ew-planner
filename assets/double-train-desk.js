@@ -235,9 +235,10 @@ function contestKey(report){return date()+'|'+JSON.stringify(report.standings.ma
 function contestRanking(){
  const report=contestReport();if(!report||report.missingDays.length)return [];
  const rolled=tieOrders.get(contestKey(report));
- return rolled||report.standings;
+ const byId=new Map(report.standings.map(r=>[r.member_id,r]));
+ return report.tieOrder?report.tieOrder.map(id=>byId.get(id)).filter(Boolean):rolled||report.standings;
 }
-function unresolvedTies(){const r=contestReport();return r&&!r.missingDays.length&&!tieOrders.has(contestKey(r))&&r.standings.some((x,i)=>i&&x.distance===r.standings[i-1].distance);}
+function unresolvedTies(){const r=contestReport();return r&&!r.missingDays.length&&!r.tieOrder&&!tieOrders.has(contestKey(r))&&r.standings.some((x,i)=>i&&x.distance===r.standings[i-1].distance);}
 function renderContest(){
  const panel=$('save-contest');panel.hidden=mode()!=='save';if(panel.hidden)return;
  const report=contestReport(),box=$('save-standings');box.replaceChildren();
@@ -342,7 +343,7 @@ async function spin(redraw=false){
  }catch(e){status(e.message)}finally{busy=false;for(const id of ['poolkind','drawseat','names'])$(id).disabled=false;render();}
 }
 $('date').onchange=async()=>{if(!t.isValidDate(date())||date()<t.EFFECTIVE_DATE){$('date').value=t.EFFECTIVE_DATE;}setupModes();status('');await loadContext();render();};
-$('mode').onchange=async()=>{chosenModes.set(date(),mode());for(const n of [1,2])if(!savedFor(n)&&!editing.has(trainKey(n))){set(n,'conductor',null);set(n,'vip',null);}status('');if(connected&&t.scheduleFor(date())==='vs')await loadContext();render();};$('save-roll').onclick=()=>{const report=contestReport();if(!report||report.missingDays.length||!unresolvedTies())return;tieOrders.set(contestKey(report),rollSaveTies(report.standings,n=>t.uniformIndex(n)));status('Tied positions resolved by an equal-chance dice roll.');render();};$('recommend').onclick=()=>suggest();$('publicdate').onchange=renderPublic;$('poolkind').onchange=updatePool;$('drawseat').onchange=updatePool;$('names').oninput=updatePool;$('checks').onchange=updatePool;$('spin').onclick=()=>spin();$('redraw').onclick=()=>spin(true);
+$('mode').onchange=async()=>{chosenModes.set(date(),mode());for(const n of [1,2])if(!savedFor(n)&&!editing.has(trainKey(n))){set(n,'conductor',null);set(n,'vip',null);}status('');if(connected&&t.scheduleFor(date())==='vs')await loadContext();render();};$('save-roll').onclick=async()=>{const report=contestReport();if(busy||loading||!report||report.missingDays.length||!unresolvedTies())return;busy=true;render();try{if(live()){const result=await post({action:'vs_save_tie_roll',date:date(),fingerprint:report.fingerprint});if(!Array.isArray(result.tieOrder)||result.fingerprint!==report.fingerprint)throw Error('Tie result was not confirmed');report.tieOrder=result.tieOrder;}else{tieOrders.set(contestKey(report),rollSaveTies(report.standings,n=>t.uniformIndex(n)));}status('Exact ties resolved by equal-chance dice'+(live()?' and recorded in the audit log.':'.'));}catch(e){status(e.message)}finally{busy=false;render();}};$('recommend').onclick=()=>suggest();$('publicdate').onchange=renderPublic;$('poolkind').onchange=updatePool;$('drawseat').onchange=updatePool;$('names').oninput=updatePool;$('checks').onchange=updatePool;$('spin').onclick=()=>spin();$('redraw').onclick=()=>spin(true);
 $('rotation').onclick=()=>{const box=$('rotation-list');box.replaceChildren();const ledger=[...history];for(let i=0;i<28;i++){const d=t.shift(date(),i);if(t.scheduleFor(d)!=='r4')continue;const a=t.recommendDay({date:d,mode:'r4',members,history:ledger,existing:ledger.filter(x=>x.train_date===d&&x.train_no),...extra()});for(const s of a.slots){box.append(el('p',d+' · '+displayTime(s.train_no)+': '+name(s.member_id)+' / '+name(s.vip_member_id)));if(!s.saved&&s.member_id&&s.vip_member_id)ledger.push({...s,train_date:d,source:'r4'});}}};
 const today=t.serverToday(),requested=query.get('date');$('date').value=requested&&t.isValidDate(requested)&&requested>=t.EFFECTIVE_DATE?requested:today<t.EFFECTIVE_DATE?t.EFFECTIVE_DATE:today;$('publicdate').value=today;setupModes();
 if(connected){members=[];history=[];rank=[];render();if(!embedded)await loadContext();}else{$('data-status').textContent='Sample data sandbox. Nothing saved here reaches the live Hub.';buildChecks();render();}
