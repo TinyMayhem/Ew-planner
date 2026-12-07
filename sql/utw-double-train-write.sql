@@ -44,6 +44,7 @@ begin
  if exists(select 1 from public.utw_stat_awards a where a.id<>new.id and a.train_date>=w and a.train_date<w+7 and a.member_id=new.member_id) then raise exception 'Conductor already assigned this server week'; end if;
  if exists(select 1 from public.utw_stat_awards a where a.id<>new.id and a.train_date>=w and a.train_date<w+7 and a.vip_member_id=new.vip_member_id) then raise exception 'VIP already assigned this server week'; end if;
  if category<>'r4' and exists(select 1 from public.utw_stat_awards a where a.id<>new.id and a.train_date>=m and a.train_date<(m+interval '1 month')::date and a.member_id=new.member_id and public.utw_double_train_category(a.source,a.slot,a.train_date)=category) then raise exception 'Conductor already awarded this category this calendar month'; end if;
+ if category<>'r4' and exists(select 1 from public.utw_stat_awards a where a.id<>new.id and a.train_date>=m and a.train_date<(m+interval '1 month')::date and a.vip_member_id=new.vip_member_id and public.utw_double_train_category(a.source,a.slot,a.train_date)=category) then raise exception 'VIP already awarded this category this calendar month'; end if;
  return new;
 end $$;
 revoke all on function public.utw_double_train_guard() from public,anon,authenticated;
