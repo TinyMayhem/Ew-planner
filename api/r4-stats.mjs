@@ -15,7 +15,8 @@ import {activeMembers,filterExternalRoster} from '../assets/r4-active-members.mj
 import {stageRange,stageForDate,weekStart} from '../assets/r4-train-rules.mjs';
 import {buildTrainAdvice,resolveNames,isTopDonationTrain} from '../lib/train-advice.mjs';
 import {currentTrainR4Ids} from '../lib/r4-train-roster.mjs';
-import {utwConfigured,utwScoreboard,utwWeeklyOverview} from '../lib/utw-scores.mjs';
+import {utwConfigured,utwScoreboard,utwWeeklyOverview,utwSaveDaily} from '../lib/utw-scores.mjs';
+import {saveContestStandings} from '../lib/vs-save-contest.mjs';
 import {GET as runDuelBackupCron} from '../lib/r4-duel-backup.mjs';
 import {latestThpSnapshotDate} from '../assets/r4-thp-roles.mjs';
 import {trainHistoryRows,memberTrainHistory,compareTrainWait} from '../lib/train-history-checker.mjs';
@@ -65,12 +66,34 @@ async function doubleTrainLedger(){
  if(merged.needsReconciliation.length||awards.some(a=>a.train_date>=doubleTrain.EFFECTIVE_DATE&&!trainNoOf(a)))throw Error('Unreconciled future train records; contact an R4 administrator');
  return {members,aliases,awards,exceptions,history:merged.history};
 }
-function doubleSlot(date,no,mode){const label={ds:'DS Team '+(no===1?'A':'B'),donations:'Top Donations',never:'Never Had / Wait',r4:'R4/5 Rotation',roulette:'Roulette',vs:'Weekly VS',manual:'VS Save-week alternative'}[mode];return 'Train '+no+' · '+(no===1?'00:00':'12:00')+' ST · '+label;}
+
+async function loadSaveContest({date,members,aliases}){
+ const monday=weekStart(date);
+ const data=await utwSaveDaily({reportWeek:monday,members,aliases});
+ const rows=[...data.rows],sources={...data.sources};
+ const aliasLookup=new Map(aliases.map(a=>[a.alias_key,a.member_id]));
+ // Fill only entirely missing days from exact-date local reports, including
+ // season boundaries. Never combine different uploads of the same day.
+ for(const day of [2,3,4]){
+  if(sources[day])continue;
+  const reportDate=dateAdd(monday,day-1);
+  const imports=await list('utw_stat_imports',{select:'id,row_count,created_at',metric:'eq.vs_daily',period:'eq.'+reportDate,order:'created_at.desc,id.desc',limit:'1'});
+  const latest=imports[0];if(!latest)continue;
+  const values=await list('utw_stat_values',{select:'alias_key,points',import_id:'eq.'+latest.id,limit:'501'});
+  if(values.length!==latest.row_count)continue;
+  sources[day]='Saved R4 daily report';
+  for(const row of values){const id=aliasLookup.get(row.alias_key);if(id)rows.push({member_id:id,day_number:day,points:row.points});else data.unmatched.push(row.alias_key);}
+ }
+ const report=saveContestStandings(rows);
+ return {...report,sources,unmatched:[...new Set(data.unmatched)],warnings:data.warnings,week:monday};
+}
+
+function doubleSlot(date,no,mode){const label={ds:'DS Team '+(no===1?'A':'B'),donations:'Top Donations',never:'Never Had / Wait',r4:'R4/5 Rotation',roulette:'Roulette',vs:'Weekly VS',save:'VS Save Contest',manual:'VS Save-week alternative'}[mode];return 'Train '+no+' · '+(no===1?'00:00':'12:00')+' ST · '+label;}
 async function writeDoubleTrain(request,body){
  const actor=await sessionUser(request);
  if(actor?.role==='von')return json({error:'UTW R4 access required'},403);
  const date=body.train_date,no=body.train_no,mode=body.mode,op=body.action==='double_train_delete'?'delete':'save';
- if(!isoDate(date)||date<doubleTrain.EFFECTIVE_DATE||![1,2].includes(no)||!['ds','donations','never','r4','roulette','vs','manual'].includes(mode)||(doubleTrain.scheduleFor(date)!==mode&&!(doubleTrain.scheduleFor(date)==='vs'&&mode==='manual')))return json({error:'Choose a valid train date, seat and category'},400);
+ if(!isoDate(date)||date<doubleTrain.EFFECTIVE_DATE||![1,2].includes(no)||!['ds','donations','never','r4','roulette','vs','save','manual'].includes(mode)||(doubleTrain.scheduleFor(date)!==mode&&!(doubleTrain.scheduleFor(date)==='vs'&&['manual','save'].includes(mode))))return json({error:'Choose a valid train date, seat and category'},400);
  const id=body.id||null;
  if(id&&!uuid(id))return json({error:'Invalid train ID'},400);
  const data=await doubleTrainLedger(),previous=id?data.awards.find(a=>a.id===id):null;
@@ -81,7 +104,7 @@ async function writeDoubleTrain(request,body){
   const issues=doubleTrain.validateAssignment({assignment:{id,train_date:date,train_no:no,source:mode,member_id:body.member_id,vip_member_id:body.vip_member_id},members:data.members,history:data.history,exceptions:data.exceptions,r4Ids:doubleLeadershipIds()});
   if(issues.length)return json({error:issues.join(' · ')},409);
  }
- const result=await db('rpc/utw_double_train_write',{method:'POST',body:JSON.stringify({p_op:op,p_expected:data.awards,p_id:id,p_date:date,p_slot:doubleSlot(date,no,mode),p_source:['never','roulette','manual'].includes(mode)?'manual':mode,p_conductor:body.member_id||null,p_vip:body.vip_member_id||null,p_reason:clean(body.reason,200),p_season:previous?.season_id||'post-s5',p_actor:String(actor?.username||'Shared R4').slice(0,80),p_actor_id:actor?.id||null})});
+ const result=await db('rpc/utw_double_train_write',{method:'POST',body:JSON.stringify({p_op:op,p_expected:data.awards,p_id:id,p_date:date,p_slot:doubleSlot(date,no,mode),p_source:['never','roulette','manual','save'].includes(mode)?'manual':mode,p_conductor:body.member_id||null,p_vip:body.vip_member_id||null,p_reason:clean(body.reason,200),p_season:previous?.season_id||'post-s5',p_actor:String(actor?.username||'Shared R4').slice(0,80),p_actor_id:actor?.id||null})});
  return json(result);
 }
 async function spinDoubleTrain(request,body){
@@ -355,10 +378,16 @@ export async function GET(request){
     list('utw_stat_exceptions',{select:'member_id,scope,starts_on,ends_on,reason,active',active:'eq.true',limit:'1000'})
    ]);
    if(![members,aliases,legacy,awards,exceptions].every(Array.isArray))throw Error('Incomplete train records');
-   let scoreboard=[],scoreDate=null,dsEvent=null,dsTeamReports=[];
+   let scoreboard=[],scoreDate=null,dsEvent=null,dsTeamReports=[],saveContest=null;
    const monday=weekStart(date);
    let scoreSourceNote='';
-   if(mode==='vs'||mode==='donations'){
+   const isSaveContest=q.get('double_train')==='1'&&q.get('save_contest')==='1';
+   if(isSaveContest){
+    const actor=await sessionUser(request);if(actor?.role==='von')return json({error:'UTW R4 access required'},403);
+    if(mode!=='vs'||date<doubleTrain.EFFECTIVE_DATE||doubleTrain.scheduleFor(date)!=='vs')return json({error:'Save Contest is a Sunday VS selection'},400);
+    try{saveContest=await loadSaveContest({date,members,aliases});}catch(e){saveContest={standings:[],incomplete:[],missingDays:[2,3,4],sources:{},unmatched:[],warnings:['Daily contest data unavailable: '+e.message],week:monday};}
+   }
+   if(!isSaveContest&&(mode==='vs'||mode==='donations')){
     const metric=mode==='vs'?'vs_weekly':'donations_weekly';
     const saturdayVs=mode==='vs'&&new Date(date+'T00:00:00Z').getUTCDay()===6;
     const reportWeek=(saturdayVs||q.get('double_train')==='1'&&mode==='vs')?monday:dateAdd(monday,-7);
@@ -445,7 +474,7 @@ export async function GET(request){
     const actor=await sessionUser(request);if(actor?.role==='von')return json({error:'UTW R4 access required'},403);
     if(date<'2026-12-07')return json({error:'Use the historical calendar before cutover'},400);
     const data=await doubleTrainLedger();
-    return json({writable:process.env.VERCEL_ENV==='production',members:data.members,aliases:data.aliases,legacy:[],awards:data.history,exceptions:data.exceptions,scoreboard,scoreDate,scoreSourceNote,dsTeamReports,rosterIds,rosterDate,vsRecordCounts,r4MemberIds:doubleTrain.R4_ROSTER.map(x=>x.memberId)});
+    return json({writable:process.env.VERCEL_ENV==='production',members:data.members,aliases:data.aliases,legacy:[],awards:data.history,exceptions:data.exceptions,scoreboard,scoreDate,scoreSourceNote,dsTeamReports,saveContest,rosterIds,rosterDate,vsRecordCounts,r4MemberIds:doubleTrain.R4_ROSTER.map(x=>x.memberId)});
    }
    const advice=buildTrainAdvice({...adviceInput,dsTeam:mode==='ds'?dsTeam:null,
     dsTeamRows:mode==='ds'?dsTeamReports.find(r=>r.team===dsTeam)||null:null});
