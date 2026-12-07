@@ -44,7 +44,7 @@ export function trainWarnings(awards,proposed,displayName=id=>id){
   for(const a of awards){if(a.id===editingId)continue;const week=a.train_date>=monday&&a.train_date<=sunday;
    for(const id of [member_id,vip_member_id])if(valid(id)&&a.train_date===train_date&&(a.member_id===id||a.vip_member_id===id))warnings.push(displayName(id)+' already has a seat today.');
    if(valid(member_id)&&a.member_id===member_id){if(week)warnings.push(displayName(member_id)+' already conducted this server week.');if(lane&&lane!=='r4'&&category(a)===lane&&a.train_date.slice(0,7)===month)warnings.push(displayName(member_id)+' already conducted this category this calendar month.');}
-   if(valid(vip_member_id)&&a.vip_member_id===vip_member_id&&week)warnings.push(displayName(vip_member_id)+' already received VIP this server week.');
+   if(valid(vip_member_id)&&a.vip_member_id===vip_member_id){if(week)warnings.push(displayName(vip_member_id)+' already received VIP this server week.');if(lane&&lane!=='r4'&&category(a)===lane&&a.train_date.slice(0,7)===month)warnings.push(displayName(vip_member_id)+' already received VIP in this category this calendar month.');}
   }
   if(valid(member_id)&&member_id===vip_member_id)warnings.push('Select different conductor and VIP members.');return [...new Set(warnings)];
  }
