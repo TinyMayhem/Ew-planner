@@ -1,4 +1,4 @@
-import {saveContestStandings,rollSaveTies} from '../lib/vs-save-contest.mjs';
+import {saveContestStandings,rouletteSaveTies,validateSaveTieOrder,saveTieGroups} from '../lib/vs-save-contest.mjs';
 
 const t=(()=>{
 // Draft UTW double-train rule engine. Offline only; no network or persistence.
@@ -242,12 +242,13 @@ function unresolvedTies(){const r=contestReport();return r&&!r.missingDays.lengt
 function renderContest(){
  const panel=$('save-contest');panel.hidden=mode()!=='save';if(panel.hidden)return;
  const report=contestReport(),box=$('save-standings');box.replaceChildren();
- const info=$('save-info'),roll=$('save-roll');
- if(!report){info.textContent=loading?'Loading daily scores…':'No contest data loaded. Refresh or use the manual alternative.';roll.disabled=true;return;}
+ const info=$('save-info'),roll=$('save-roll'),manual=$('save-manual');
+ if(!report){info.textContent=loading?'Loading daily scores…':'No contest data loaded. Refresh or use the manual alternative.';roll.disabled=true;manual.disabled=true;return;}
  const missing=report.missingDays;
  const tied=unresolvedTies();
- info.textContent='Target 21,600,000 · '+report.week+' · '+[2,3,4].map(d=>'Day '+d+': '+(report.sources[d]||'not uploaded')).join(' · ')+'. '+report.standings.length+' complete entries; '+report.incomplete.length+' incomplete entries excluded.'+(missing.length?' Missing Day '+missing.join(', ')+' scores. No automatic winners.':'')+(tied?' Exact ties must be rolled before suggesting winners.':'')+(report.warnings?.length?' '+report.warnings.join('; ')+'.':'')+(report.unmatched?.length?' Unmatched names: '+report.unmatched.join(', '):'');
- roll.disabled=loading||busy||!tied||!!missing.length;
+ info.textContent='Target 21,600,000 · '+report.week+' · '+[2,3,4].map(d=>'Day '+d+': '+(report.sources[d]||'not uploaded')).join(' · ')+'. '+report.standings.length+' complete entries; '+report.incomplete.length+' incomplete entries excluded.'+(missing.length?' Missing Day '+missing.join(', ')+' scores. No automatic winners.':'')+(tied?' Resolve exact ties with roulette or record the in-game result before suggesting winners.':'')+(report.warnings?.length?' '+report.warnings.join('; ')+'.':'')+(report.unmatched?.length?' Unmatched names: '+report.unmatched.join(', '):'');
+ roll.disabled=manual.disabled=loading||busy||!tied||!!missing.length;
+ if(tied&&!busy){const first=saveTieGroups(report.standings)[0];if(first?.length)paint(first.map(r=>r.member_id),$('save-wheel'));}
  const table=el('table');table.style.cssText='width:100%;font-size:12px;text-align:left;border-collapse:collapse;';const head=el('tr');for(const label of ['#','Member','Day 2','Day 3','Day 4','Total','Difference'])head.append(el('th',label));table.append(head);
  const ranked=contestRanking(),fmt=n=>n.toLocaleString('en-US');
  for(const [i,r] of ranked.entries()){
@@ -259,13 +260,51 @@ function renderContest(){
  if(report.incomplete.length){const detail=el('details'),summary=el('summary','Incomplete entries');detail.append(summary);for(const r of report.incomplete)detail.append(el('p',name(r.member_id)+': missing Day '+r.missing.join(', '),'muted'));box.append(detail);}
 }
 
+
+async function resolveSaveTies(manual=false){
+ const report=contestReport();if(busy||loading||!report||report.missingDays.length||!unresolvedTies())return;
+ const groups=saveTieGroups(report.standings),canvas=$('save-wheel'),out=$('save-result');let order;
+ if(manual){
+  order=report.standings.map(r=>r.member_id);
+  for(const group of groups){
+   const result=prompt('Enter the in-game finishing order for this tie (closest difference '+group[0].distance.toLocaleString('en-US')+'). Use one name per line, best first.',group.map(r=>name(r.member_id)).join('\n'));
+   if(result===null)return;
+   const ids=result.split(/[\n,]+/).map(s=>resolve(s.trim())).filter(Boolean);
+   if(ids.length!==group.length||new Set(ids).size!==group.length||ids.some(id=>!group.some(r=>r.member_id===id))){status('Enter every tied member exactly once. No changes were saved.');return;}
+   order.splice(order.indexOf(group[0].member_id),group.length,...ids);
+  }
+  if(!validateSaveTieOrder(report.standings,order)){status('Invalid tied member order.');return;}
+ }
+ busy=true;render();
+ try{
+  if(live()){
+   const result=await post({action:manual?'vs_save_tie_manual':'vs_save_tie_roulette',date:date(),fingerprint:report.fingerprint,...(manual?{order}:{})});
+   if(!validateSaveTieOrder(report.standings,result.tieOrder)||result.fingerprint!==report.fingerprint)throw Error('Tie result was not confirmed');
+   order=result.tieOrder;
+  }else if(!manual){order=rouletteSaveTies(report.standings,n=>t.uniformIndex(n)).map(r=>r.member_id);}
+  if(!manual){
+   for(const group of groups){
+    const pool=group.map(r=>r.member_id),ordered=order.filter(id=>pool.includes(id)),winner=ordered[0];
+    canvas.style.transition='none';canvas.style.transform='rotate(0deg)';paint(pool,canvas);out.textContent='Spinning for '+pool.map(name).join(', ')+'…';
+    void canvas.offsetWidth;const angle=360*4+360-(pool.indexOf(winner)+0.5)*360/pool.length;
+    canvas.style.transition='transform 1.2s cubic-bezier(.12,.75,.12,1)';canvas.style.transform='rotate('+angle+'deg)';
+    await new Promise(resolve=>setTimeout(resolve,1250));out.textContent='Tie order: '+ordered.map(name).join(' → ');
+   }
+  }
+  const byId=new Map(report.standings.map(r=>[r.member_id,r]));
+  if(live())report.tieOrder=order;else tieOrders.set(contestKey(report),order.map(id=>byId.get(id)));
+  out.textContent=groups.map(g=>order.filter(id=>g.some(r=>r.member_id===id)).map(name).join(' → ')).join(' · ');
+  status((manual?'In-game result recorded.':'Roulette ties resolved.')+(live()?' Saved in the audit log.':''));
+ }catch(e){status(e.message)}finally{busy=false;render();}
+}
+
 function advice(){
  const team=k=>connected?(context?.dsTeamReports||[]).find(x=>x.team===k)?.rows||[]:rank.filter((_,i)=>i%2===(k==='a'?0:1));
  return t.recommendDay({date:date(),mode:mode(),members,history,existing:history.filter(a=>a.train_date===date()&&a.train_no),ranking:rank,teamA:team('a'),teamB:team('b'),manualRanking:mode()==='save'?contestRanking().map(r=>r.member_id):$('alternative').value.split(/[,\n]+/).map(resolve).filter(Boolean),...extra()});
 }
 function suggest(announce=true){
  if(loading||busy||mode()==='roulette'||connected&&!context)return;
- if(mode()==='save'&&(!contestRanking().length||unresolvedTies())){if(announce)status('Complete all three contest days and roll any exact ties before selecting winners.');return;}
+ if(mode()==='save'&&(!contestRanking().length||unresolvedTies())){if(announce)status('Complete all three contest days and resolve any exact ties before selecting winners.');return;}
  const a=advice();for(const s of a.slots)if(!s.saved&&!editing.has(trainKey(s.train_no))){set(s.train_no,'conductor',s.member_id);set(s.train_no,'vip',s.vip_member_id);}
  const box=$('reasons');box.replaceChildren();for(const s of a.skipped)box.append(el('div',name(s.id)+' · '+s.role+': '+s.reasons.join('; ')));
  if(announce)status(a.unfilled.length?'Some seats are unfilled. Review the eligible members or leave pending.':'Recommendations ready for review.');render();
@@ -330,7 +369,7 @@ function renderSkips(){const box=$('vip-skips');box.replaceChildren();const ids=
 function seat(){const [n,role]=$('drawseat').value.split('/');return {n:Number(n),role}}
 function poolInput(){const {n,role}=seat();return {kind:$('poolkind').value,selectedIds:[...$('checks').querySelectorAll('input:checked')].map(x=>x.value),typedNames:$('names').value.split(/[,\n]+/),role,date:date(),members,history,resolve,reserved:reserved(n,role),excluded:unavailable.get(seatKey(n,role))||[],...extra()};}
 function pool(){return t.roulettePool(poolInput())}
-function paint(ids){const c=$('wheel'),ctx=c.getContext('2d');ctx.clearRect(0,0,640,640);ctx.fillStyle='#123020';ctx.beginPath();ctx.arc(320,320,312,0,Math.PI*2);ctx.fill();if(!ids.length){ctx.fillStyle='#efcb7d';ctx.font='24px system-ui';ctx.textAlign='center';ctx.fillText('No eligible entrants',320,326);return;}const colors=['#305b42','#d1ae64','#46715a','#765e35','#224735','#b48c48'];ids.forEach((id,i)=>{const a=-Math.PI/2+i*Math.PI*2/ids.length,b=-Math.PI/2+(i+1)*Math.PI*2/ids.length;ctx.beginPath();ctx.moveTo(320,320);ctx.arc(320,320,308,a,b);ctx.closePath();ctx.fillStyle=colors[i%colors.length];ctx.fill();ctx.strokeStyle='#0c221b';ctx.lineWidth=2;ctx.stroke();ctx.save();ctx.translate(320,320);ctx.rotate((a+b)/2);ctx.textAlign='right';ctx.fillStyle=i%2===0?'#fff7e3':'#132218';ctx.font='bold '+(ids.length>16?16:22)+'px system-ui';ctx.fillText(name(id).slice(0,20),287,7);ctx.restore();});ctx.beginPath();ctx.arc(320,320,31,0,Math.PI*2);ctx.fillStyle='#e9c77b';ctx.fill();}
+function paint(ids,c=$('wheel')){const ctx=c.getContext('2d');ctx.clearRect(0,0,640,640);ctx.fillStyle='#123020';ctx.beginPath();ctx.arc(320,320,312,0,Math.PI*2);ctx.fill();if(!ids.length){ctx.fillStyle='#efcb7d';ctx.font='24px system-ui';ctx.textAlign='center';ctx.fillText('No eligible entrants',320,326);return;}const colors=['#305b42','#d1ae64','#46715a','#765e35','#224735','#b48c48'];ids.forEach((id,i)=>{const a=-Math.PI/2+i*Math.PI*2/ids.length,b=-Math.PI/2+(i+1)*Math.PI*2/ids.length;ctx.beginPath();ctx.moveTo(320,320);ctx.arc(320,320,308,a,b);ctx.closePath();ctx.fillStyle=colors[i%colors.length];ctx.fill();ctx.strokeStyle='#0c221b';ctx.lineWidth=2;ctx.stroke();ctx.save();ctx.translate(320,320);ctx.rotate((a+b)/2);ctx.textAlign='right';ctx.fillStyle=i%2===0?'#fff7e3':'#132218';ctx.font='bold '+(ids.length>16?16:22)+'px system-ui';ctx.fillText(name(id).slice(0,20),287,7);ctx.restore();});ctx.beginPath();ctx.arc(320,320,31,0,Math.PI*2);ctx.fillStyle='#e9c77b';ctx.fill();}
 function updatePool(){if(busy)return;const p=pool(),{n,role}=seat();$('custom').hidden=$('poolkind').value==='all';$('poolinfo').textContent=p.eligible.length+' eligible · '+p.rejected.length+' excluded'+(p.unknown.length?' · '+p.unknown.length+' unresolved names':'');const box=$('poolerrors');box.replaceChildren();for(const r of p.rejected)box.append(el('div',name(r.id)+': '+r.reasons.join('; ')));for(const v of p.unknown)box.append(el('div','Unresolved: '+v));$('wheel').style.transition='none';$('wheel').style.transform='rotate(0deg)';paint(p.eligible);$('spin').disabled=loading||!p.eligible.length||!!selected(n,role)||!!savedFor(n);$('redraw').disabled=loading||!selected(n,role)||!!savedFor(n);}
 async function spin(redraw=false){
  if(busy||loading||connected&&!context)return;const {n,role}=seat(),previous=redraw?selected(n,role):null;
@@ -343,7 +382,7 @@ async function spin(redraw=false){
  }catch(e){status(e.message)}finally{busy=false;for(const id of ['poolkind','drawseat','names'])$(id).disabled=false;render();}
 }
 $('date').onchange=async()=>{if(!t.isValidDate(date())||date()<t.EFFECTIVE_DATE){$('date').value=t.EFFECTIVE_DATE;}setupModes();status('');await loadContext();render();};
-$('mode').onchange=async()=>{chosenModes.set(date(),mode());for(const n of [1,2])if(!savedFor(n)&&!editing.has(trainKey(n))){set(n,'conductor',null);set(n,'vip',null);}status('');if(connected&&t.scheduleFor(date())==='vs')await loadContext();render();};$('save-roll').onclick=async()=>{const report=contestReport();if(busy||loading||!report||report.missingDays.length||!unresolvedTies())return;busy=true;render();try{if(live()){const result=await post({action:'vs_save_tie_roll',date:date(),fingerprint:report.fingerprint});if(!Array.isArray(result.tieOrder)||result.fingerprint!==report.fingerprint)throw Error('Tie result was not confirmed');report.tieOrder=result.tieOrder;}else{tieOrders.set(contestKey(report),rollSaveTies(report.standings,n=>t.uniformIndex(n)));}status('Exact ties resolved by equal-chance dice'+(live()?' and recorded in the audit log.':'.'));}catch(e){status(e.message)}finally{busy=false;render();}};$('recommend').onclick=()=>suggest();$('publicdate').onchange=renderPublic;$('poolkind').onchange=updatePool;$('drawseat').onchange=updatePool;$('names').oninput=updatePool;$('checks').onchange=updatePool;$('spin').onclick=()=>spin();$('redraw').onclick=()=>spin(true);
+$('mode').onchange=async()=>{chosenModes.set(date(),mode());for(const n of [1,2])if(!savedFor(n)&&!editing.has(trainKey(n))){set(n,'conductor',null);set(n,'vip',null);}status('');if(connected&&t.scheduleFor(date())==='vs')await loadContext();render();};$('save-roll').onclick=()=>resolveSaveTies(false);$('save-manual').onclick=()=>resolveSaveTies(true);$('recommend').onclick=()=>suggest();$('publicdate').onchange=renderPublic;$('poolkind').onchange=updatePool;$('drawseat').onchange=updatePool;$('names').oninput=updatePool;$('checks').onchange=updatePool;$('spin').onclick=()=>spin();$('redraw').onclick=()=>spin(true);
 $('rotation').onclick=()=>{const box=$('rotation-list');box.replaceChildren();const ledger=[...history];for(let i=0;i<28;i++){const d=t.shift(date(),i);if(t.scheduleFor(d)!=='r4')continue;const a=t.recommendDay({date:d,mode:'r4',members,history:ledger,existing:ledger.filter(x=>x.train_date===d&&x.train_no),...extra()});for(const s of a.slots){box.append(el('p',d+' · '+displayTime(s.train_no)+': '+name(s.member_id)+' / '+name(s.vip_member_id)));if(!s.saved&&s.member_id&&s.vip_member_id)ledger.push({...s,train_date:d,source:'r4'});}}};
 const today=t.serverToday(),requested=query.get('date');$('date').value=requested&&t.isValidDate(requested)&&requested>=t.EFFECTIVE_DATE?requested:today<t.EFFECTIVE_DATE?t.EFFECTIVE_DATE:today;$('publicdate').value=today;setupModes();
 if(connected){members=[];history=[];rank=[];render();if(!embedded)await loadContext();}else{$('data-status').textContent='Sample data sandbox. Nothing saved here reaches the live Hub.';buildChecks();render();}

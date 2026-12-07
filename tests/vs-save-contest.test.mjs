@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {saveContestStandings,rollSaveTies} from '../lib/vs-save-contest.mjs';
+import {saveContestStandings,rouletteSaveTies,validateSaveTieOrder} from '../lib/vs-save-contest.mjs';
 import t from '../lib/double-train-rules.mjs';
 const rows=(id,values)=>values.map((points,i)=>({member_id:id,day_number:i+2,points}));
 test('absolute distance, excludes incomplete and ignores other days',()=>{
@@ -14,7 +14,7 @@ test('missing entire day never counts as zero; reported zero is a score',()=>{
  assert.equal(saveContestStandings(rows('a',[0,7200000,7200000])).standings[0].total,14400000);
 });
 test('only tied groups are shuffled',()=>{
- const r=saveContestStandings([...rows('a',[7200000,7200000,7200000]),...rows('b',[7200001,7200000,7200000]),...rows('c',[7199999,7200000,7200000]),...rows('d',[7200100,7200000,7200000])]);const rolled=rollSaveTies(r.standings,()=>0);
+ const r=saveContestStandings([...rows('a',[7200000,7200000,7200000]),...rows('b',[7200001,7200000,7200000]),...rows('c',[7199999,7200000,7200000]),...rows('d',[7200100,7200000,7200000])]);const rolled=rouletteSaveTies(r.standings,()=>0);
  assert.deepEqual(rolled.map(x=>x.member_id),['a','c','b','d']);
 });
 test('save contest shares VS cooldown and independent VIP logic',()=>{
@@ -27,4 +27,11 @@ test('save contest shares VS cooldown and independent VIP logic',()=>{
  assert.ok(t.eligibility({id:'a',role:'conductor',date,mode:'save',members,history}).length);
  assert.ok(t.eligibility({id:'b',role:'vip',date,mode:'save',members,history}).length);
  assert.ok(t.eligibility({id:'a',role:'vip',date,mode:'save',members,history,exceptions:[{member_id:'a',scope:'vs',active:true,starts_on:date,ends_on:date}]}).length);
+});
+
+test('manual in-game order may only reorder exact ties',()=>{
+ const standings=[{member_id:'a',distance:0},{member_id:'b',distance:10},{member_id:'c',distance:10},{member_id:'d',distance:20}];
+ assert.equal(validateSaveTieOrder(standings,['a','c','b','d']),true);
+ assert.equal(validateSaveTieOrder(standings,['b','a','c','d']),false);
+ assert.equal(validateSaveTieOrder(standings,['a','b','b','d']),false);
 });

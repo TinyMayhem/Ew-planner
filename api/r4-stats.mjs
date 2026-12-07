@@ -16,7 +16,7 @@ import {stageRange,stageForDate,weekStart} from '../assets/r4-train-rules.mjs';
 import {buildTrainAdvice,resolveNames,isTopDonationTrain} from '../lib/train-advice.mjs';
 import {currentTrainR4Ids} from '../lib/r4-train-roster.mjs';
 import {utwConfigured,utwScoreboard,utwWeeklyOverview,utwSaveDaily} from '../lib/utw-scores.mjs';
-import {saveContestStandings,rollSaveTies} from '../lib/vs-save-contest.mjs';
+import {saveContestStandings,rouletteSaveTies,validateSaveTieOrder} from '../lib/vs-save-contest.mjs';
 import {GET as runDuelBackupCron} from '../lib/r4-duel-backup.mjs';
 import {latestThpSnapshotDate} from '../assets/r4-thp-roles.mjs';
 import {trainHistoryRows,memberTrainHistory,compareTrainWait} from '../lib/train-history-checker.mjs';
@@ -93,14 +93,14 @@ async function loadSaveContest({date,members,aliases}){
 
 
 async function savedContestTieOrder(week,fingerprint,standings){
- const records=await list('utw_stat_audit',{select:'id,details',action:'eq.vs_save_tie_roll','details->>week':'eq.'+week,'details->>fingerprint':'eq.'+fingerprint,order:'id.asc',limit:'1'});
+ const records=await list('utw_stat_audit',{select:'id,details',action:'in.(vs_save_tie_roulette,vs_save_tie_manual,vs_save_tie_roll)','details->>week':'eq.'+week,'details->>fingerprint':'eq.'+fingerprint,order:'id.asc',limit:'1'});
  const order=records[0]?.details?.order;
  if(!Array.isArray(order)||order.length!==standings.length||new Set(order).size!==standings.length)return null;
  const ids=new Map(standings.map(r=>[r.member_id,r.distance]));
  if(order.some((id,i)=>!ids.has(id)||(i>0&&ids.get(order[i-1])>ids.get(id))))return null;
  return order;
 }
-async function rollContestTies(request,body){
+async function resolveContestTies(request,body){
  const actor=await sessionUser(request);
  if(actor?.role==='von')return json({error:'UTW R4 access required'},403);
  const date=body.date;
@@ -111,10 +111,12 @@ async function rollContestTies(request,body){
  ]);
  const report=await loadSaveContest({date,members,aliases});
  if(report.missingDays.length||report.fingerprint!==body.fingerprint)return json({error:'Contest scores changed or are incomplete. Refresh first.'},409);
- if(!report.standings.some((r,i)=>i>0&&r.distance===report.standings[i-1].distance))return json({error:'There are no exact ties to roll.'},400);
+ if(!report.standings.some((r,i)=>i>0&&r.distance===report.standings[i-1].distance))return json({error:'There are no exact ties to resolve.'},400);
  if(report.tieOrder)return json({tieOrder:report.tieOrder,fingerprint:report.fingerprint});
- const order=rollSaveTies(report.standings,n=>randomInt(n)).map(r=>r.member_id);
- await recordAudit(request,'vs_save_tie_roll',{week:report.week,fingerprint:report.fingerprint,order,method:'equal-chance dice',target:21600000},false);
+ const manual=body.action==='vs_save_tie_manual';
+ const order=manual?body.order:rouletteSaveTies(report.standings,n=>randomInt(n)).map(r=>r.member_id);
+ if(!validateSaveTieOrder(report.standings,order))return json({error:'Invalid tie order: only members with the same distance can change places.'},400);
+ await recordAudit(request,manual?'vs_save_tie_manual':'vs_save_tie_roulette',{week:report.week,fingerprint:report.fingerprint,order,method:manual?'in-game result':'equal-chance roulette',target:21600000},false);
  // Re-read the earliest recorded result, so concurrent rolls converge on the same order.
  const tieOrder=await savedContestTieOrder(report.week,report.fingerprint,report.standings);
  if(!tieOrder)throw Error('Could not verify the recorded contest tie order');
@@ -621,7 +623,7 @@ export async function POST(request){
   switch(body.action){
    case 'double_train_save': case 'double_train_delete': return await writeDoubleTrain(request,body);
    case 'double_train_draw': return await spinDoubleTrain(request,body);
-   case 'vs_save_tie_roll': return await rollContestTies(request,body);
+   case 'vs_save_tie_roulette': case 'vs_save_tie_manual': return await resolveContestTies(request,body);
    case 'ds_podium_team':{
     const actor=await sessionUser(request);
     if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
