@@ -826,10 +826,10 @@ function trainCalendar(){
    const date=trainAddDays(range.start,w*7+d),td=text('td',null,'train-cell'),current=schedule.get(date)||[];
    const dateBtn=text('button',date.slice(5),'train-date-button');dateBtn.type='button';dateBtn.title='Select '+date+' for train planning';
    dateBtn.addEventListener('click',()=>{if(date>='2026-12-07'){document.dispatchEvent(new CustomEvent('utw-double-train-plan',{detail:{date}}));return;}$('historical-train-scheduler').open=true;$('train-date').value=date;const slot=current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d];$('train-slot').value=slot;$('train-source').value=inferTrainMode(slot,current[0]?.source);opt('train-member',true);opt('train-vip',true);candidates();eligibilityWarnings();$('train-date').scrollIntoView({block:'center'})});
-   td.append(dateBtn,text('small',current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d],'train-type'));
+   const sundayVS=date>='2026-12-07'&&d===6;td.append(dateBtn,text('small',sundayVS?'VS Rankings':current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d],'train-type'));
    for(const award of current){
     const item=text('div',null,'train-entry'+(award.legacy?' train-archive-entry':'')+(isR4Train(award)?' train-r4-entry':''));
-    if(award.train_date>='2026-12-07')item.append(text('small',award.slot,'train-type'));item.append(text('strong','D: '+(award.legacy?displayTrainName(award.driverName):award.driverName)),text('span','VIP: '+(award.legacy?displayTrainName(award.vipName):award.vipName)));
+    if(award.train_date>='2026-12-07')item.append(text('small',sundayVS?'Train '+(Number(String(award.slot||'').match(/^Train ([12])\b/i)?.[1])||1)+' · VS Rankings':award.slot,'train-type'));item.append(text('strong','D: '+(award.legacy?displayTrainName(award.driverName):award.driverName)),text('span','VIP: '+(award.legacy?displayTrainName(award.vipName):award.vipName)));
     if(award.legacy)item.append(text('small','Spreadsheet history','train-archive-note'));
     if(isR4Train(award))item.append(text('small','R4 train · separate eligibility','train-archive-note'));
     if(award.notes)item.append(text('small',award.notes,'train-archive-note'));

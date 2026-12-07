@@ -374,7 +374,7 @@ export const stageTrainLabels={
  ]
 };
 export const DOUBLE_TRAIN_START='2026-12-07';
-export const doubleTrainLabels=['Weekly VS Rankings','Desert Storm MVP','Top Donations','Never Had a Train / R4 Vote','R4/5 Rotation','Roulette','R4/5 Rotation'];
+export const doubleTrainLabels=['VS Rankings','Desert Storm MVP','Top Donations','Never Had a Train / R4 Vote','R4/5 Rotation','Roulette','R4/5 Rotation'];
 export function trainLabelForDate(stage,date){
  if(date>=DOUBLE_TRAIN_START)return doubleTrainLabels[new Date(date+'T00:00:00Z').getUTCDay()];
  const start=stageRange(Number(stage)).start;

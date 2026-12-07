@@ -16,12 +16,13 @@ const R4_ROSTER=Object.freeze([
  {label:'BambiTheFirst',memberId:'sample-r4-862'}
 ]);
 const SCHEDULE=Object.freeze(['vs','ds','donations','never','r4','roulette','r4']);
-const LABELS=Object.freeze({ds:'Desert Storm MVP',donations:'Top Donations',never:'Never Had a Train / R4 Vote',r4:'R4/5 Rotation',roulette:'Roulette',vs:'Weekly VS Rankings',manual:'R4-approved alternative'});
+const LABELS=Object.freeze({ds:'Desert Storm MVP',donations:'Top Donations',never:'Never Had a Train / R4 Vote',r4:'R4/5 Rotation',roulette:'Roulette',vs:'VS Rankings',manual:'R4-approved alternative'});
 const shift=(date,n)=>new Date(Date.parse(date+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
 const day=date=>new Date(date+'T00:00:00Z').getUTCDay();
 const weekStart=date=>shift(date,-((day(date)+6)%7));
-const monthStart=date=>date.slice(0,7)+'-01';
-const monthEnd=date=>shift(new Date(Date.UTC(+date.slice(0,4),+date.slice(5,7),1)).toISOString().slice(0,10),-1);
+// Use the existing 35-day calendar anchored at Stage 13, August 3, 2026.
+const calendarStart=date=>shift('2026-08-03',Math.floor((Date.parse(date+'T00:00:00Z')-Date.parse('2026-08-03T00:00:00Z'))/(35*86400000))*35);
+const calendarEnd=date=>shift(calendarStart(date),34);
 const serverToday=(now=new Date())=>new Date(now.getTime()-2*3600000).toISOString().slice(0,10);
 const isValidDate=date=>typeof date==='string'&&/^\d{4}-\d\d-\d\d$/.test(date)&&Number.isFinite(Date.parse(date+'T00:00:00Z'))&&new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date;
 function scheduleFor(date){if(!isValidDate(date))throw Error('Invalid server date');return date<EFFECTIVE_DATE?null:SCHEDULE[day(date)];}
@@ -70,7 +71,7 @@ function categoryOf(a){
 
 const rankAllowed=(m,role)=>role!=='vip'||!(m.rank===1||m.rank==='R1'||m.rank==='r1');
 // History includes all saved reservations, not just past dates; caller must provide
-// complete month/week records across seasons and confirmed canonical member IDs.
+// complete five-week calendar/week records across seasons and confirmed canonical member IDs.
 function eligibility({id,role,date,mode=scheduleFor(date),members,history=[],exceptions=[],excludeId=null,r4Ids=r4IdSet,reserved=[]}){
  const member=members.find(m=>m.id===id), reasons=[];
  if(!activeMember(member,date,exceptions))return ['Not an active UTW member'];
@@ -82,12 +83,12 @@ function eligibility({id,role,date,mode=scheduleFor(date),members,history=[],exc
  for(const a of history){
   if(excludeId&&a.id===excludeId)continue;const d=dateOf(a);
   if(d===date&&(conductorOf(a)===id||vipOf(a)===id))reasons.push('Already assigned a seat on '+date);
-  if(role==='conductor'&&conductorOf(a)===id){
-   if(d>=weekStart(date)&&d<=shift(weekStart(date),6))reasons.push('Already conducted on '+d+' in this server week');
+  if(roleId(a,role)===id){
+   const title=role==='conductor'?'Conductor':'VIP';
+   if(d>=weekStart(date)&&d<=shift(weekStart(date),6))reasons.push(title+' already assigned on '+d+' in this server week');
    const category=categoryOf({source:mode,train_date:date});
-   if(!r4Mode(mode)&&category&&categoryOf(a)===category&&d>=monthStart(date)&&d<=monthEnd(date))reasons.push('Already conducted in '+LABELS[category]+' on '+d+' in this calendar month');
+   if(!r4Mode(mode)&&category&&categoryOf(a)===category&&d>=calendarStart(date)&&d<=calendarEnd(date))reasons.push(title+' already assigned in '+LABELS[category]+' on '+d+' in this five-week calendar');
   }
-  if(role==='vip'&&vipOf(a)===id&&d>=weekStart(date)&&d<=shift(weekStart(date),6))reasons.push('Already VIP on '+d+' in this server week');
  }
  return [...new Set(reasons)];
 }
@@ -184,7 +185,7 @@ function validateAssignment({assignment,mode=assignment.source,members,history,e
  return [...new Set(errors)];
 }
 
-return {EFFECTIVE_DATE,R4_ROSTER,SCHEDULE,LABELS,shift,day,weekStart,monthStart,monthEnd,serverToday,isValidDate,scheduleFor,sourceWeek,makeNameResolver,mergeHistory,categoryOf,eligibility,rankRows,longestWait,rotationOrder,recommendDay,roulettePool,ROULETTE_SEQUENCE,uniformIndex,drawWinner,recordDraw,publicTrainRows,calendarSlots,validateAssignment};})();
+return {EFFECTIVE_DATE,R4_ROSTER,SCHEDULE,LABELS,shift,day,weekStart,calendarStart,calendarEnd,serverToday,isValidDate,scheduleFor,sourceWeek,makeNameResolver,mergeHistory,categoryOf,eligibility,rankRows,longestWait,rotationOrder,recommendDay,roulettePool,ROULETTE_SEQUENCE,uniformIndex,drawWinner,recordDraw,publicTrainRows,calendarSlots,validateAssignment};})();
 
 const desk=document.getElementById('double-train-desk');
 const embedded=desk.dataset.embedded==='1';
