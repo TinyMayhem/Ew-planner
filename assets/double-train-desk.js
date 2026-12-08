@@ -392,11 +392,12 @@ function lastTrainSeats(rows,asOf){
  const latest=new Map();
  for(const a of rows){
   const d=a.train_date??a.date;if(!d||d>asOf)continue;
-  for(const [id,role] of [[a.member_id??a.conductorId,'Conductor'],[a.vip_member_id??a.vipId,'VIP']]){
+  for(const [id,role] of [[a.member_id??a.conductorId,'conductor'],[a.vip_member_id??a.vipId,'vip']]){
    if(!id)continue;
-   const current=latest.get(id);
-   if(!current||current.date<d)latest.set(id,{date:d,roles:[role]});
-   else if(current.date===d&&!current.roles.includes(role))current.roles.push(role);
+   const current=latest.get(id)||{conductor:null,vip:null,date:null};
+   if(!current[role]||d>current[role])current[role]=d;
+   if(!current.date||d>current.date)current.date=d;
+   latest.set(id,current);
   }
  }
  return latest;
@@ -405,10 +406,14 @@ function lastTrainContext(){
  const today=t.serverToday(),asOf=date()<today?date():today;
  return {asOf,latest:lastTrainSeats(history,asOf)};
 }
+function dateWait(d,asOf){
+ if(!d)return 'No linked record';
+ const days=Math.round((Date.parse(asOf+'T00:00:00Z')-Date.parse(d+'T00:00:00Z'))/86400000);
+ return d+' ('+(days===0?'today':days+'d ago')+')';
+}
 function lastTrainLabel(id,ctx){
- const last=ctx.latest.get(id);if(!last)return 'No linked train record';
- const days=Math.round((Date.parse(ctx.asOf+'T00:00:00Z')-Date.parse(last.date+'T00:00:00Z'))/86400000);
- return last.date+' · '+last.roles.join(' / ')+' · '+(days===0?'Today':days+'d ago');
+ const last=ctx.latest.get(id)||{};
+ return 'Conductor: '+dateWait(last.conductor,ctx.asOf)+' · VIP: '+dateWait(last.vip,ctx.asOf);
 }
 const exclusionPrefix='Train Desk weekly exclusion: ';
 const bounds=()=>({start:t.weekStart(date()),end:t.shift(t.weekStart(date()),6)});
@@ -443,9 +448,9 @@ function renderWeeklyExclusions(){
  button.onclick=()=>{const id=select.value,why=reason.value;reason.value='';void changeExclusion(id,why);};
  box.replaceChildren();if(!items.length)box.append(el('p','No all-train exclusions for this week.','muted'));
  for(const e of items){
-  const row=el('div');row.style.cssText='display:flex;align-items:center;gap:8px;justify-content:space-between;padding:6px 0';
+  const row=el('div','','dt-exclusion-row');
   const txt=el('span',name(e.member_id)+' · '+String(e.reason||'').replace(exclusionPrefix,''));txt.style.overflowWrap='anywhere';row.append(txt);
-  if(String(e.reason).startsWith(exclusionPrefix)){const b=el('button','Restore');b.type='button';b.style.flex='0 0 auto';b.disabled=!canExclude();b.onclick=()=>void changeExclusion(e.member_id,'',e);row.append(b);}
+  if(String(e.reason).startsWith(exclusionPrefix)){const b=el('button','Restore');b.type='button';b.className='dt-candidate-action';b.disabled=!canExclude();b.onclick=()=>void changeExclusion(e.member_id,'',e);row.append(b);}
   else row.append(el('span','Existing exception','muted'));box.append(row);
  }
 }
@@ -455,20 +460,30 @@ function renderSkips(){
  const never=mode()==='never',ctx=lastTrainContext(),options=extra(),details=box.closest('details');
  if(never&&lastSkipMode!==mode())details.open=true;lastSkipMode=mode();
  details.querySelector('summary').textContent=never?'Never Had / Longest Wait · review candidates':'Weekly VIP deferrals (up to 35 suggestions)';
- box.style.gridTemplateColumns=never?'minmax(0, 1fr)':'';box.style.maxHeight=never?'380px':'';
- if(never)box.append(el('p','Last recorded conductor or VIP seat. No linked record first, then longest wait. Check to defer VIP only, or Exclude week to block both roles.','muted'));
+ box.classList.toggle('checks',!never);
+ box.classList.toggle('dt-candidate-list',never);
+ box.style.gridTemplateColumns='';box.style.maxHeight='';
+ if(never)box.append(el('p','Sorted by longest wait across both roles. Review the last conductor and VIP dates separately. No linked record may indicate an unverified older nickname.','muted dt-candidate-hint'));
  const eligible=(id,role)=>!t.eligibility({id,role,date:date(),mode:mode(),members,history,...options}).length;
  const ranked=t.longestWait({members,history,date:date(),vsRecordCounts:options.vsRecordCounts});
  const ids=ranked.filter(id=>{if(!never)return eligible(id,'vip')||skipIds().includes(id);const m=members.find(m=>m.id===id);return m&&!m.archived_at&&!m.departed&&!leaderIds().has(id)&&(eligible(id,'vip')||eligible(id,'conductor')||skipIds().includes(id)||excludedFor(id));}).slice(0,35);
  for(const id of ids){
   const label=el('label'),input=el('input');input.type='checkbox';input.checked=skipIds().includes(id);input.setAttribute('aria-label','Defer VIP for '+name(id));input.onchange=()=>{toggleSkip(id,input.checked);if(mode()==='roulette')updatePool();};
   if(never){
-   const row=el('div');row.style.cssText='display:flex;align-items:center;gap:8px;padding:7px 4px;border-bottom:1px solid rgba(128,128,128,.22)';
-   label.style.cssText='display:flex;flex-direction:row;align-items:center;justify-content:flex-start;text-align:left;gap:8px;flex:1;min-width:0;margin:0';
-   input.style.cssText='width:auto;flex:0 0 auto;margin:0';
-   const content=el('span');content.style.cssText='min-width:0;flex:1;text-align:left';const title=el('strong',name(id)),meta=el('span',lastTrainLabel(id,ctx),'muted');
-   title.style.display='block';meta.style.cssText='display:block;font-size:12px;margin-top:2px';content.append(title,meta);label.append(input,content);row.append(label);
-   const excluded=excludedFor(id),b=el('button',excluded?'Excluded':'Exclude week');b.type='button';b.style.cssText='flex:0 0 auto;font-size:12px;padding:6px 8px';b.disabled=!!excluded||!canExclude();b.onclick=()=>{const why=prompt('Optional reason for excluding '+name(id)+' from both train roles this server week:','');if(why!==null)void changeExclusion(id,why);};row.append(b);box.append(row);
+   const row=el('article','','dt-candidate');
+   const last=ctx.latest.get(id)||{};
+   const title=el('strong',name(id),'dt-candidate-name');
+   const dates=el('div','','dt-candidate-dates');
+   for(const [key,caption] of [['conductor','Last conductor'],['vip','Last VIP']]){
+    const cell=el('div','','dt-candidate-date');
+    cell.append(el('span',caption,'muted'),el('strong',dateWait(last[key],ctx.asOf)));
+    dates.append(cell);
+   }
+   const controls=el('div','','dt-candidate-controls');
+   label.className='dt-candidate-defer';label.append(input,el('span','Defer VIP'));
+   const excluded=excludedFor(id),btn=el('button',excluded?'Excluded':'Exclude week','dt-candidate-action');btn.type='button';btn.disabled=!!excluded||!canExclude();
+   btn.onclick=()=>{const why=prompt('Optional reason for excluding '+name(id)+' from both train roles this server week:','');if(why!==null)void changeExclusion(id,why);};
+   controls.append(label,btn);row.append(title,dates,controls);box.append(row);
   }else{label.append(input,document.createTextNode(name(id)));box.append(label);}
  }
  if(never&&!ids.length)box.append(el('p','No eligible candidates found.','muted'));
