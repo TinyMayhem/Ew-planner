@@ -370,7 +370,9 @@ function render(){
   for(const role of ['conductor','vip']){
    const label=el('label',role==='vip'?'VIP':'Conductor'),select=el('select');select.setAttribute('aria-label','Train '+n+' '+role);select.append(new Option('Choose eligible member',''));
    const current=selected(n,role);
-   for(const m of members.slice().sort((a,b)=>a.display_name.localeCompare(b.display_name)))if(!eligibility(n,role,m.id).length||m.id===current)select.append(new Option(m.display_name,m.id));
+   const ctx=mode()==='never'?lastTrainContext():null;
+   const order=ctx?t.longestWait({members,history,date:date(),vsRecordCounts:extra().vsRecordCounts}).map(id=>members.find(m=>m.id===id)).filter(Boolean):members.slice().sort((a,b)=>a.display_name.localeCompare(b.display_name));
+   for(const m of order)if(!eligibility(n,role,m.id).length||m.id===current)select.append(new Option(m.display_name+(ctx?' · '+lastTrainLabel(m.id,ctx):''),m.id));
    select.value=current||'';select.disabled=busy||loading||!!old&&!isEdit||connected&&!context;select.onchange=()=>{set(n,role,select.value);render();};label.append(select);card.append(label);
   }
   const c=thp.get(selected(n,'conductor')),v=thp.get(selected(n,'vip'));
@@ -384,7 +386,58 @@ function render(){
 }
 function renderWeek(){const box=$('week');box.replaceChildren();for(let i=0;i<7;i++){const d=t.shift(t.weekStart(date()),i);if(d<t.EFFECTIVE_DATE)continue;const card=el('article','','seat');card.append(el('h3',d+' · '+t.LABELS[t.scheduleFor(d)]));for(const n of [1,2]){const a=history.find(x=>x.train_date===d&&x.train_no===n);card.append(el('p',displayTime(n)+' · '+(a?name(a.member_id)+' / '+name(a.vip_member_id):'Pending Assignment'),'muted'));}const b=el('button','Plan date');b.disabled=busy||loading;b.onclick=async()=>{$('date').value=d;setupModes();status('');await loadContext();render();};card.append(b);box.append(card);}}
 function renderPublic(){const box=$('public');box.replaceChildren();const rows=history.map(a=>({...a,conductorName:name(a.member_id),vipName:name(a.vip_member_id)}));for(const s of t.calendarSlots(date(),rows,$('publicdate').value)){const card=el('article','','seat');card.append(el('h3','Train '+s.train_no+' · '+displayTime(s.train_no)),el('p',s.assignment?s.assignment.conductorName+' / '+s.assignment.vipName:'Pending Assignment','muted'));box.append(card);}}
-function renderSkips(){const box=$('vip-skips');box.replaceChildren();const ids=t.longestWait({members,history,date:date()}).filter(id=>!t.eligibility({id,role:'vip',date:date(),mode:mode(),members,history,...extra()}).length||skipIds().includes(id)).slice(0,35);for(const id of ids){const label=el('label'),input=el('input');input.type='checkbox';input.checked=skipIds().includes(id);input.onchange=()=>{toggleSkip(id,input.checked);if(mode()==='roulette')updatePool();};label.append(input,document.createTextNode(name(id)));box.append(label);}}
+// History is already merged across legacy calendars and current awards by the API.
+// Display only recorded seats through today (or an earlier selected date), not future bookings.
+function lastTrainSeats(rows,asOf){
+ const latest=new Map();
+ for(const a of rows){
+  const d=a.train_date??a.date;if(!d||d>asOf)continue;
+  for(const [id,role] of [[a.member_id??a.conductorId,'Conductor'],[a.vip_member_id??a.vipId,'VIP']]){
+   if(!id)continue;
+   const current=latest.get(id);
+   if(!current||current.date<d)latest.set(id,{date:d,roles:[role]});
+   else if(current.date===d&&!current.roles.includes(role))current.roles.push(role);
+  }
+ }
+ return latest;
+}
+function lastTrainContext(){
+ const today=t.serverToday(),asOf=date()<today?date():today;
+ return {asOf,latest:lastTrainSeats(history,asOf)};
+}
+function lastTrainLabel(id,ctx){
+ const last=ctx.latest.get(id);if(!last)return 'No recorded train';
+ const days=Math.round((Date.parse(ctx.asOf+'T00:00:00Z')-Date.parse(last.date+'T00:00:00Z'))/86400000);
+ return last.date+' · '+last.roles.join(' / ')+' · '+(days===0?'Today':days+'d ago');
+}
+let lastSkipMode=null;
+function renderSkips(){
+ const box=$('vip-skips');box.replaceChildren();
+ const never=mode()==='never',ctx=lastTrainContext(),options=extra();
+ const details=box.closest('details');
+ if(never&&lastSkipMode!==mode())details.open=true;
+ lastSkipMode=mode();
+ details.querySelector('summary').textContent=never?'Never Had / Longest Wait · VIP deferrals (up to 35)':'Weekly VIP deferrals (up to 35 suggestions)';
+ box.style.gridTemplateColumns=never?'minmax(0, 1fr)':'';
+ box.style.maxHeight=never?'340px':'';
+ if(never){
+  const hint=el('p','Last recorded conductor or VIP seat across available calendars. No recorded train first, then longest wait. Check a name to skip VIP selection this week.','muted');
+  hint.style.margin='0 0 6px';box.append(hint);
+ }
+ const ranked=t.longestWait({members,history,date:date(),vsRecordCounts:options.vsRecordCounts});
+ const ids=ranked.filter(id=>!t.eligibility({id,role:'vip',date:date(),mode:mode(),members,history,...options}).length||skipIds().includes(id)).slice(0,35);
+ for(const id of ids){
+  const label=el('label'),input=el('input');input.type='checkbox';input.checked=skipIds().includes(id);input.onchange=()=>{toggleSkip(id,input.checked);if(mode()==='roulette')updatePool();};
+  if(never){
+   const content=el('span');content.style.minWidth='0';content.style.flex='1';
+   const title=el('strong',name(id)),meta=el('span',lastTrainLabel(id,ctx),'muted');
+   title.style.display='block';meta.style.display='block';meta.style.fontSize='12px';meta.style.marginTop='2px';
+   content.append(title,meta);label.style.padding='7px 4px';label.style.borderBottom='1px solid rgba(128,128,128,.22)';label.append(input,content);
+  }else label.append(input,document.createTextNode(name(id)));
+  box.append(label);
+ }
+ if(never&&!ids.length)box.append(el('p','No eligible VIP candidates found.','muted'));
+}
 function seat(){const [n,role]=$('drawseat').value.split('/');return {n:Number(n),role}}
 function poolInput(){const {n,role}=seat();return {kind:$('poolkind').value,selectedIds:[...$('checks').querySelectorAll('input:checked')].map(x=>x.value),typedNames:$('names').value.split(/[,\n]+/),role,date:date(),members,history,resolve,reserved:reserved(n,role),excluded:unavailable.get(seatKey(n,role))||[],...extra()};}
 function pool(){return t.roulettePool(poolInput())}
