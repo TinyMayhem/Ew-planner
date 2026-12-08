@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {GET,POST} from '../api/infographics.mjs';
 import {sortInfographics} from '../assets/infographics-sort.mjs';
 import {sessionToken} from '../lib/buddies.mjs';
+import {signedCookie,passwordHash} from '../lib/r4-auth.mjs';
 test('private uploads, public downloads and only populated seasons',async()=>{
- process.env.SUPABASE_URL='https://storage.test';process.env.SUPABASE_SECRET_KEY='test';process.env.UTW_SESSION_SECRET='test-session-secret';
+ process.env.SUPABASE_URL='https://storage.test';process.env.SUPABASE_SECRET_KEY='test';process.env.UTW_SESSION_SECRET='test-session-secret-at-least-32-characters';
+ const tiny={id:'00000000-0000-4000-8000-000000000001',username:'tiny',role:'admin',active:true,must_change_password:false,session_version:1,password_hash:passwordHash('tiny-test-password')};
+ const other={...tiny,id:'00000000-0000-4000-8000-000000000002',username:'other',role:'r4'};
  const old=global.fetch,objects=new Map();let bucket=false;
- global.fetch=async(url,options={})=>{const path=new URL(url).pathname;assert.ok(path.includes('utw-infographics')||path.endsWith('/bucket')||path.endsWith('/utw_buddy_rate_limit'));
+ global.fetch=async(url,options={})=>{const path=new URL(url).pathname;if(path.endsWith('/utw_r4_accounts')){const q=new URL(url).searchParams;return Response.json([tiny,other].filter(a=>q.get('id')==='eq.'+a.id||q.get('username')==='eq.'+a.username));}assert.ok(path.includes('utw-infographics')||path.endsWith('/bucket')||path.endsWith('/utw_buddy_rate_limit'));
  if(path.endsWith('/utw_buddy_rate_limit'))return Response.json(1);
  if(path.endsWith('/bucket')){bucket=true;return Response.json({});}
  if(path.endsWith('/bucket/utw-infographics'))return Response.json(bucket?{}:{message:'not found'},{status:bucket?200:404});
@@ -17,7 +20,10 @@ test('private uploads, public downloads and only populated seasons',async()=>{
  try{
  const form=new FormData();form.set('title','Tiny’s plans');form.set('season','5');form.set('file',new Blob([new Uint8Array([137,80,78,71,13,10,26,10])]),'plan.png');
  assert.equal((await POST(req(form))).status,401);
- const cookie='utw_admin='+sessionToken();const upload=await POST(req(form,cookie));assert.equal(upload.status,201);const {path}=await upload.json();
+ const login=await POST(new Request('https://utw.test/api/infographics',{method:'POST',headers:{origin:'https://utw.test','content-type':'application/json'},body:JSON.stringify({action:'login',password:'tiny-test-password'})}));assert.equal(login.status,200);assert.match(login.headers.get('set-cookie'),/^utw_r4_user=/);
+ assert.equal((await POST(req(form,'utw_admin='+sessionToken()))).status,401);
+ assert.equal((await POST(req(form,'utw_r4_user='+signedCookie(other)))).status,401);
+ const cookie='utw_r4_user='+signedCookie(tiny);const upload=await POST(req(form,cookie));assert.equal(upload.status,201);const {path}=await upload.json();
  const listing=await (await GET(new Request('https://utw.test/api/infographics'))).json();assert.deepEqual(listing.seasons,[5]);assert.equal(listing.files[0].title,'Tiny’s plans');assert.equal(listing.admin,false);
  const general=new FormData();general.set('title','Decor Bonus 101');general.set('season','general');general.set('file',new Blob([new Uint8Array([137,80,78,71,13,10,26,10])]),'decor.png');
  const generalUpload=await POST(req(general,cookie));assert.equal(generalUpload.status,201);const {path:generalPath}=await generalUpload.json();assert.ok(generalPath.startsWith("general/"));

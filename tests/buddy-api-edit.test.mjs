@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {emptyBoard,register,sessionToken} from '../lib/buddies.mjs';
+import {signedCookie,passwordHash} from '../lib/r4-auth.mjs';
 import {GET,POST} from '../api/buddies.mjs';
 
 const raw=(ign,profession='warleader')=>({
@@ -22,6 +23,8 @@ test('self-service member edits work without a personal token, while audit and u
  process.env.UTW_SESSION_SECRET='long-test-session-secret-000000000000000000';
  process.env.UTW_PAGE_PASSWORD='ABCD';
  process.env.UTW_ADMIN_PASSWORD='test-admin-password-long';
+ const tiny={id:'00000000-0000-4000-8000-000000000001',username:'tiny',role:'admin',active:true,must_change_password:false,session_version:1,password_hash:passwordHash('tiny-test-password')};
+ const other={...tiny,id:'00000000-0000-4000-8000-000000000002',username:'other',role:'r4'};
  const board=emptyBoard();
  const profile=register(board,raw('Demo Owl'));
  let stored={revision:0,data:board};
@@ -29,6 +32,7 @@ test('self-service member edits work without a personal token, while audit and u
   const name=String(url);
   if(name.includes('/rest/v1/rpc/utw_buddy_rate_limit'))
    return Response.json(1);
+  if(name.includes('/rest/v1/utw_r4_accounts')){const q=new URL(name).searchParams;return Response.json([tiny,other].filter(a=>q.get('id')==='eq.'+a.id||q.get('username')==='eq.'+a.username));}
   if(name.includes('/rest/v1/utw_buddy_board')){
    if(options.method==='PATCH'){
     const expected=Number(new URL(name).searchParams.get('revision')?.replace('eq.',''));
@@ -43,9 +47,17 @@ test('self-service member edits work without a personal token, while audit and u
  };
  const origin='https://utw.test';
  const page='utw_page='+sessionToken('page');
- const admin='utw_admin='+sessionToken();
+ const admin='utw_r4_user='+signedCookie(tiny);
+ const legacy='utw_admin='+sessionToken();
+ const otherCookie='utw_r4_user='+signedCookie(other);
  const GETRequest=(path,cookie)=>new Request(origin+path,{headers:{cookie}});
  const POSTRequest=(body,cookie)=>new Request(origin+'/api/buddies',{method:'POST',headers:{cookie,origin,'content-type':'application/json'},body:JSON.stringify(body)});
+ const login=await POST(POSTRequest({action:'login',password:'tiny-test-password'},''));
+ assert.equal(login.status,200);assert.match(login.headers.get('set-cookie'),/^utw_r4_user=/);
+ assert.equal((await POST(POSTRequest({action:'login',password:process.env.UTW_ADMIN_PASSWORD},page))).status,401);
+ assert.equal((await (await GET(GETRequest('/api/buddies',page+'; '+legacy))).json()).admin,false);
+ assert.equal((await (await GET(GETRequest('/api/buddies',page+'; '+otherCookie))).json()).admin,false);
+ assert.equal((await (await GET(GETRequest('/api/buddies',admin))).json()).admin,true);
  const publicBefore=await GET(GETRequest('/api/buddies',page));
  assert.equal(publicBefore.status,200);
  const pub=await publicBefore.json();
@@ -70,4 +82,6 @@ test('self-service member edits work without a personal token, while audit and u
  assert.equal(undo.status,200);
  assert.equal(stored.data.members[0].profession,'warleader');
  assert.equal(stored.data.audit.at(-1).kind,'Admin undo');
+ tiny.session_version++;
+ assert.equal((await (await GET(GETRequest('/api/buddies',page+'; '+admin))).json()).admin,false);
 });

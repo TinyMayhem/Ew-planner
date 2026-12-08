@@ -133,6 +133,7 @@ function resetForm(){
 }
 $('newEntry').addEventListener('click',()=>{resetForm();$('formMessage').textContent='';});
 for(const id of ['search','allianceFilter','statusFilter'])$(id).addEventListener(id==='search'?'input':'change',renderPublic);
+$('gateAdminOpen').addEventListener('click',()=>$('adminLogin').showModal());
 $('refreshBoard').addEventListener('click',refresh);$('adminOpen').addEventListener('click',()=>{if(board.admin){$('adminPanel').scrollIntoView({behavior:'smooth'});return}if(!board.ready){toast('Tiny is connecting the shared board. Admin login opens afterward.');return}$('adminLogin').showModal();});$('cancelLogin').addEventListener('click',()=>$('adminLogin').close());
 $('loginForm').addEventListener('submit',async e=>{e.preventDefault();try{await api({action:'login',password:$('adminPassword').value});$('adminPassword').value='';$('adminLogin').close();await refresh();$('adminPanel').scrollIntoView({behavior:'smooth'});}catch(error){$('loginMessage').textContent=error.message;}});
 $('adminLogout').addEventListener('click',async()=>{try{await api({action:'logout'});if(adminEditing)$('newEntry').click();await refresh();}catch(error){message('adminMessage',error.message,true);}});

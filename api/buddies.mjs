@@ -1,7 +1,8 @@
-import {emptyBoard,hash,publicBoard,publicMember,register,update,assign,publish,adminPasswordOK,sessionToken,validSession,invalidatePairs,snapshotMember,logBuddyChange,undoBuddyChange,pagePasswordOK} from '../lib/buddies.mjs';
+import {emptyBoard,hash,publicBoard,publicMember,register,update,assign,publish,sessionToken,validSession,invalidatePairs,snapshotMember,logBuddyChange,undoBuddyChange,pagePasswordOK} from '../lib/buddies.mjs';
 import {stageForDate,stageRange} from '../assets/r4-train-rules.mjs';
 import {GET as arcadeGET,POST as arcadePOST} from '../lib/arcade.mjs';
-// Board access needs the database and a secure signed session. Admin-password policy is enforced separately by adminPasswordOK for admin actions.
+import {tinyDeskAllowed,tinyDeskLogin,sessionClearCookie} from '../lib/tiny-desk-auth.mjs';
+// Member access remains a separate alliance passcode; Tiny uses the R4 account.
 const configured=()=>Boolean(process.env.SUPABASE_URL&&process.env.SUPABASE_SECRET_KEY&&process.env.UTW_SESSION_SECRET?.length>=32);
 async function database(path,options={}) {
  try {
@@ -33,8 +34,8 @@ async function save(board,revision){
  });
  return Array.isArray(rows)&&rows.length===1;
 }
-const pageAllowed=request=>validSession(request.headers.get('cookie'),'page')||validSession(request.headers.get('cookie')); // fail closed even if the passcode setting is missing
-export async function GET(request){if(new URL(request.url).searchParams.get('arcade')==='1')return arcadeGET(request);if(!pageAllowed(request))return json({ready:false,locked:true,message:'Enter the alliance password to open the buddy board.'});if(!configured())return json({ready:false,message:'Buddy signup is not open yet. Check the production settings.',setupNeeded:[!process.env.SUPABASE_URL&&'SUPABASE_URL',!process.env.SUPABASE_SECRET_KEY&&'SUPABASE_SECRET_KEY',!(process.env.UTW_SESSION_SECRET?.length>=32)&&'UTW_SESSION_SECRET must have at least 32 characters'].filter(Boolean)});try{if(new URL(request.url).searchParams.get('view')==='trains'){
+const pageAllowed=(request,admin)=>validSession(request.headers.get('cookie'),'page')||admin; // fail closed even if the passcode setting is missing
+export async function GET(request){if(new URL(request.url).searchParams.get('arcade')==='1')return arcadeGET(request);const admin=await tinyDeskAllowed(request);if(!pageAllowed(request,admin))return json({ready:false,locked:true,message:'Enter the alliance password to open the buddy board.'});if(!configured())return json({ready:false,message:'Buddy signup is not open yet. Check the production settings.',setupNeeded:[!process.env.SUPABASE_URL&&'SUPABASE_URL',!process.env.SUPABASE_SECRET_KEY&&'SUPABASE_SECRET_KEY',!(process.env.UTW_SESSION_SECRET?.length>=32)&&'UTW_SESSION_SECRET must have at least 32 characters'].filter(Boolean)});try{if(new URL(request.url).searchParams.get('view')==='trains'){
  const [records,legacy,players,seasons]=await Promise.all([
   database('utw_stat_awards?select=train_date,slot,member_id,vip_member_id,season_id,source&order=train_date.asc,slot.asc&limit=500'),
   database('utw_stat_train_legacy?select=train_date,driver_name,vip_name,source,selection_label&order=train_date.asc&limit=500'),
@@ -66,16 +67,16 @@ export async function GET(request){if(new URL(request.url).searchParams.get('arc
   const member=board.members.find(m=>m.id===profileId);
   return member?json({ready:true,member:publicMember(member)}):json({error:'Member not found. Refresh the board.'},404);
  }
- const admin=validSession(request.headers.get('cookie'));
  return json({ready:true,admin,...publicBoard(board,admin)});}catch(error){console.error('UTW buddy read failed:',error.message);return json({ready:false,error:'The shared board is temporarily unavailable. Try again.'},503);}}
 export async function POST(request){if(process.env.VERCEL_ENV==='preview')return json({error:'Preview is read-only.'},403);if(new URL(request.url).searchParams.get('arcade')==='1')return arcadePOST(request);if(!configured())return json({error:'Buddy signup is not open yet. Your submission has not been saved.'},503);const origin=request.headers.get('origin');if(!origin||origin!==new URL(request.url).origin)return json({error:'Request must come from the UTW site.'},403);if(!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'JSON request required.'},415);let body;try{const text=await request.text();if(text.length>12000)return json({error:'Submission is too large.'},413);body=JSON.parse(text);}catch{return json({error:'Invalid submission.'},400);}try{
  if(await limited(request,['login','pageLogin'].includes(body.action)?'login':'write',['login','pageLogin'].includes(body.action)?10:60))return json({error:'Too many attempts. Try again in 15 minutes.'},429);
  const cookieAttributes='; HttpOnly; SameSite=Strict; Path=/'+(new URL(request.url).protocol==='https:'?'; Secure':'');
  if(body.action==='pageLogin'){if(!pagePasswordOK(body.password))return json({error:'Incorrect page password.'},401);return json({ok:true},200,{'Set-Cookie':'utw_page='+sessionToken('page')+'; Max-Age=28800'+cookieAttributes});}
- if(!pageAllowed(request))return json({error:'Page password required.'},401);
- if(body.action==='login'){if(!adminPasswordOK(body.password))return json({error:'Incorrect admin password.'},401);return json({ok:true},200,{'Set-Cookie':'utw_admin='+sessionToken()+'; Max-Age=28800'+cookieAttributes});}
- if(body.action==='logout')return json({ok:true},200,{'Set-Cookie':'utw_admin=; Max-Age=0'+cookieAttributes});
- const admin=validSession(request.headers.get('cookie'));const {raw,board}=await readBoard();if(body.revision!==board.revision)return json({error:'The board changed. Refresh and try again.'},409);
+ if(body.action==='login'){const result=await tinyDeskLogin(request,body.password);return result.error?json({error:result.error},result.status):json({ok:true},200,{'Set-Cookie':result.cookie});}
+ const admin=await tinyDeskAllowed(request);
+ if(body.action==='logout'){if(!admin)return json({error:'Tiny login required.'},401);return json({ok:true},200,{'Set-Cookie':sessionClearCookie(request)});}
+ if(!pageAllowed(request,admin))return json({error:'Page password required.'},401);
+ const {raw,board}=await readBoard();if(body.revision!==board.revision)return json({error:'The board changed. Refresh and try again.'},409);
 
  let result={};
  if(body.action==='register'){
