@@ -59,9 +59,9 @@ async function doubleTrainLedger(){
   listAllTrainRows('utw_stat_aliases',{select:'alias_key,alias,member_id',order:'alias_key.asc'}),
   listAllTrainRows('utw_stat_awards',{select:trainAwardFields,order:'id.asc'}),
   listAllTrainRows('utw_stat_train_legacy',{select:'train_date,driver_name,vip_name,source,selection_label',order:'train_date.asc'}),
-  listAllTrainRows('utw_stat_exceptions',{select:'member_id,scope,starts_on,ends_on,reason,active',active:'eq.true',order:'id.asc'})
+  listAllTrainRows('utw_stat_exceptions',{select:'id,member_id,scope,starts_on,ends_on,reason,active',active:'eq.true',order:'id.asc'})
  ]);
- const resolve=doubleTrain.makeNameResolver(members,aliases);
+ const resolve=resolveNames(members,aliases);
  const merged=doubleTrain.mergeHistory({awards:awards.map(a=>({...a,train_no:trainNoOf(a)})),legacy,resolve});
  if(merged.needsReconciliation.length||awards.some(a=>a.train_date>=doubleTrain.EFFECTIVE_DATE&&!trainNoOf(a)))throw Error('Unreconciled future train records; contact an R4 administrator');
  return {members,aliases,awards,exceptions,history:merged.history};
