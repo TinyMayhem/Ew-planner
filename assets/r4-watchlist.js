@@ -5,16 +5,17 @@ const names={weekly:'Weekly VS',daily:'Daily VS',war:'War attendance',poll:'Poll
 const levels={priority:'Priority review',review:'Review',monitor:'Single concern',none:'No repeated flags'};
 let data=null,busy=false;
 function metric(m,key){
- const c=m.categories[key],td=el('td');
- if(key==='ds'){td.append(el('strong',c.recorded?c.recorded+' played':'No positive record'),el('small',c.recorded?'+'+m.dsCredit+' credit':'No penalty','stat-muted'));return td}
- if(!c.recorded){td.append(el('span','Unknown','report-unknown'));if(key==='war'&&c.excused)td.append(el('small',c.excused+' excused','stat-muted'));return td}
- const line=c.misses+'/'+c.recorded+(key==='poll'?' unanswered':key==='war'?' missed':' below');
- td.append(el('strong',line,c.flag?'report-low':''),el('small',c.flag?'+'+c.points+' risk':key==='poll'?c.no+' No votes (not penalized)':key==='war'?(c.noShows||0)+' confirmed no-shows':'Avg '+fmt(c.average??0),'stat-muted'));
- return td;
+ const c=m.categories[key],box=el('div',null,'watch-metric');
+ box.append(el('small',names[key]));
+ if(key==='ds'){box.append(el('strong',c.recorded?c.recorded+' played':'Not recorded'),el('small',c.recorded?'−'+m.dsCredit+' risk points':'No penalty'));return box}
+ if(!c.recorded){box.append(el('strong','Unknown'));if(key==='war'&&c.excused)box.append(el('small',c.excused+' excused'));return box}
+ box.append(el('strong',c.misses+'/'+c.recorded+(key==='poll'?' unanswered':key==='war'?' missed':' below'),c.flag?'report-low':''));
+ box.append(el('small',c.flag?'+'+c.points+' risk':key==='poll'?c.no+' No votes · neutral':key==='war'?(c.noShows||0)+' verified no-shows':'Avg '+fmt(c.average??0)));
+ return box;
 }
 function details(m){
- const td=el('td'),section=el('details',null,'report-member-detail');
- section.append(el('summary','View evidence'));
+ const section=el('details',null,'watch-evidence');
+ section.append(el('summary','Full evidence and dates'));const groups=el('div',null,'watch-evidence-grid');
  for(const [key,c] of Object.entries(m.categories)){
   const group=el('div',null,'report-evidence-group');
   group.append(el('strong',names[key]));
@@ -26,27 +27,35 @@ function details(m){
    else label+=fmt(r.points)+(key==='ds'?' · Team '+String(r.team).toUpperCase():'');
    group.append(el('p',label,'stat-muted'));
   }
-  section.append(group);
+  groups.append(group);
  }
- if(m.reviewStart)section.append(el('p','Review history begins '+m.reviewStart,'stat-muted'));
+ section.append(groups);if(m.reviewStart)section.append(el('p','Review history begins '+m.reviewStart,'stat-muted'));
  const edit=el('button','Record evidence','stat-button');edit.type='button';edit.disabled=!data.attendanceAvailable;
  edit.addEventListener('click',()=>{$('watch-member').value=m.id;$('watch-evidence-box').open=true;$('watch-evidence-box').scrollIntoView({block:'nearest'});});
- section.append(edit);td.append(section);return td;
+ section.append(edit);return section;
 }
 function render(){
  if(!data)return;
  const root=$('watch-rows'),summary=$('watch-summary');root.replaceChildren();summary.replaceChildren();
  const rows=data.rows,search=$('watch-search').value.toLowerCase().trim(),filter=$('watch-filter').value;
- for(const [label,value] of [['Active members',rows.length],['Priority review',rows.filter(m=>m.level==='priority').length],['Multiple concerns',rows.filter(m=>m.domains>=2).length],['DS participation recorded',rows.filter(m=>m.categories.ds.recorded>0).length]]){
-  const box=el('div',null,'stat-card');box.append(el('strong',value),el('p',label,'stat-muted'));summary.append(box);
+ for(const [label,value] of [['Priority',rows.filter(m=>m.level==='priority').length],['Review',rows.filter(m=>m.level==='review').length],['Monitoring',rows.filter(m=>m.level==='monitor').length]]){
+  const box=el('div',null,'watch-count');box.append(el('strong',value),el('span',label));summary.append(box);
  }
  const visible=rows.filter(m=>(!search||m.name.toLowerCase().includes(search))&&(filter==='all'||filter==='all-flags'&&m.flags.length||filter==='multi'&&m.domains>=2));
  for(const m of visible){
-  const tr=el('tr'),td=el('td');
-  td.append(el('strong',m.name),el('p',levels[m.level]+' · '+m.risk+'/100 risk',m.level==='priority'?'report-low':'stat-muted'),el('small',m.domains+' independent categories · '+m.flags.length+' signals','stat-muted'));
-  tr.append(td,...['weekly','daily','war','poll','donation','ds'].map(k=>metric(m,k)),details(m));root.append(tr);
+  const row=el('details',null,'watch-member'),head=el('summary',null,'watch-member-head'),identity=el('div',null,'watch-identity'),right=el('div',null,'watch-right');
+  identity.append(el('strong',m.name),el('small',m.domains+' concern '+(m.domains===1?'category':'categories')));
+  const tags=el('div',null,'watch-tags');
+  for(const key of m.flags)tags.append(el('span',names[key],'watch-tag'));
+  if(m.dsCredit)tags.append(el('span','DS +'+m.dsCredit,'watch-credit'));
+  if(!m.flags.length&&!m.dsCredit)tags.append(el('span','No repeated flags','stat-muted'));
+  right.append(el('span',levels[m.level],'watch-level watch-'+m.level),el('small',m.risk+'/100 risk'));
+  head.append(identity,tags,right);row.append(head);
+  const body=el('div',null,'watch-body'),metrics=el('div',null,'watch-metrics');
+  for(const key of ['weekly','daily','war','poll','donation','ds'])metrics.append(metric(m,key));
+  body.append(metrics,details(m));row.append(body);root.append(row);
  }
- if(!visible.length){const tr=el('tr'),td=el('td','No members match. Select All flagged members or All active members.','stat-muted');td.colSpan=8;tr.append(td);root.append(tr)}
+ if(!visible.length)root.append(el('p','No members match this view. Choose All flagged members or All active members to see more.','stat-muted watch-empty'));
 }
 async function load(){
  if(busy)return;busy=true;$('watch-refresh').disabled=true;$('watch-status').textContent='Loading latest saved evidence…';
@@ -58,7 +67,7 @@ async function load(){
   if(data.rows.some(m=>m.id===selected))$('watch-member').value=selected;
   $('watch-date').max=data.today;$('watch-date').value||=data.to;
   $('watch-save').disabled=!data.attendanceAvailable;
-  $('watch-status').textContent=data.from+' to '+data.to+' (ST). Completed weekly records only. Backup: '+(data.backupAt?new Date(data.backupAt).toLocaleString():'unknown')+'. '+data.pollCount+' finalized polls. '+(data.attendanceAvailable?'Verified war evidence only.':'War attendance storage not enabled; missing attendance is unknown.')+(data.unmatched.length?' '+data.unmatched.length+' archived or unmatched source names excluded.':'');
+  $('watch-status').textContent=data.from+' to '+data.to+' (ST). Completed weekly records only. Backup: '+(data.backupAt?new Date(data.backupAt).toLocaleString():'unknown')+'. '+data.pollCount+' finalized polls. '+(data.attendanceAvailable?'Verified war evidence only.':'War attendance storage not enabled; missing attendance is unknown.')+(data.unmatched.length?' '+data.unmatched.length+' unresolved source names.':'');
   render();
  }catch(e){data=null;$('watch-rows').replaceChildren();$('watch-summary').replaceChildren();$('watch-save').disabled=true;$('watch-status').textContent=e.message}
  finally{busy=false;$('watch-refresh').disabled=false}
