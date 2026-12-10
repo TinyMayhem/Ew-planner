@@ -430,12 +430,11 @@ export async function GET(request){
     }
     throw Error('DS history exceeds the archive limit');
    };
-   const [teams,podium,changes]=await Promise.all([
-    historyPages('utw_ds_team_rankings','id,event_date,team,rows,revision,updated_by,updated_at,outcome','event_date.desc,team.asc,id.asc'),
-    historyPages('utw_stat_ds','id,event_date,first_member,second_member,third_member,opponent,created_at,team','event_date.desc,id.asc'),
-    historyPages('utw_ds_team_changes','id,event_date,team,action,actor,created_at,before_outcome,after_outcome','id.desc')
+   const [teams,changes]=await Promise.all([
+    historyPages('utw_ds_team_rankings','id,event_date,team,rows,revision,updated_by,updated_at,outcome,opponent','event_date.desc,team.asc,id.asc'),
+    historyPages('utw_ds_team_changes','id,event_date,team,action,actor,created_at,before_outcome,after_outcome,before_opponent,after_opponent','id.desc')
    ]);
-   return json({season,teams,podium,changes});
+   return json({season,teams,changes});
   }
   if(q.get('ds_teams')==='1'){
    const at=q.get('date'),season=q.get('season')||'post-s5';
@@ -443,9 +442,9 @@ export async function GET(request){
    if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
    if(!isoDate(at)||!/^[a-z0-9-]{2,30}$/.test(season))return json({error:'Choose DS date and season'},400);
    const [records,changes]=await Promise.all([
-    list('utw_ds_team_rankings',{select:'id,season_id,event_date,team,rows,revision,updated_by,updated_at,outcome',
+    list('utw_ds_team_rankings',{select:'id,season_id,event_date,team,rows,revision,updated_by,updated_at,outcome,opponent',
      season_id:'eq.'+season,event_date:'eq.'+at,order:'team.asc',limit:'2'}),
-    list('utw_ds_team_changes',{select:'id,event_date,team,action,actor,created_at,before_outcome,after_outcome',
+    list('utw_ds_team_changes',{select:'id,event_date,team,action,actor,created_at,before_outcome,after_outcome,before_opponent,after_opponent',
      season_id:'eq.'+season,event_date:'eq.'+at,order:'id.desc',limit:'30'})
    ]);
    if(!Array.isArray(records)||!Array.isArray(changes))throw Error('DS team rankings unavailable');
@@ -735,11 +734,29 @@ export async function POST(request){
     await recordAudit(request,'ds_team_clear',{season,date,team,revision:result.revision},false);
     return json(result);
    }
+   case 'ds_match_details':{
+    const actor=await sessionUser(request);
+    if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
+    const {event_date:date,season_id:season,team,revision}=body,outcome=body.outcome??null;
+    const opponent=body.opponent;
+    if(!isoDate(date)||typeof season!=='string'||!/^[a-z0-9-]{2,30}$/.test(season)||
+     !['a','b'].includes(team)||!Number.isInteger(revision)||revision<1||
+     (outcome!==null&&!['win','loss'].includes(outcome))||
+     typeof opponent!=='string'||opponent.trim().length>120||/[\x00-\x1f\x7f]/.test(opponent))
+     return json({error:'Choose valid match details'},400);
+    const result=await db('rpc/utw_ds_team_apply_match',{method:'POST',body:JSON.stringify({
+     p_season:season,p_date:date,p_team:team,p_mode:'match_details',p_rows:[],p_revision:revision,
+     p_actor:String(actor.username||actor.display_name||'R4').slice(0,80),p_outcome:outcome,p_opponent:opponent.trim()
+    })});
+    await recordAudit(request,'ds_match_details',{season,date,team,revision:result.revision,opponent:result.opponent,outcome:result.outcome},false);
+    return json(result);
+   }
    case 'ds_team':{
     const actor=await sessionUser(request);
     if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
     const eventDate=body.event_date,season=body.season_id,team=body.team,
-     mode=body.mode||'replace',rows=body.rows,outcome=body.outcome??null;
+     mode=body.mode||'replace',rows=body.rows,outcome=body.outcome??null,opponent=body.opponent??null;
+    if(opponent!==null&&(typeof opponent!=='string'||opponent.trim().length>120||/[\x00-\x1f\x7f]/.test(opponent)))return json({error:'Opponent must be at most 120 characters'},400);
     if(outcome!==null&&!['win','loss'].includes(outcome))return json({error:'Choose Win or Loss'},400);
     if(!isoDate(eventDate)||typeof season!=='string'||!/^[a-z0-9-]{2,30}$/.test(season)||
      !['a','b'].includes(team)||!['append','replace'].includes(mode)||
@@ -760,11 +777,11 @@ export async function POST(request){
      if(seen.has(id))return json({error:'Duplicate member in reviewed DS ranking: '+label},400);
      seen.add(id);mapped.push({member_id:id,points});
     }
-    const result=await db('rpc/utw_ds_team_apply_outcome',{method:'POST',body:JSON.stringify({
+    const result=await db('rpc/utw_ds_team_apply_match',{method:'POST',body:JSON.stringify({
      p_season:season,p_date:eventDate,p_team:team,p_mode:mode,p_rows:mapped,
-     p_revision:body.revision,p_actor:String(actor.username||actor.display_name||'R4').slice(0,80),p_outcome:outcome
+     p_revision:body.revision??0,p_actor:String(actor.username||actor.display_name||'R4').slice(0,80),p_outcome:outcome,p_opponent:opponent?.trim()||null
     })});
-    await recordAudit(request,'ds_team_'+mode,{season,date:eventDate,team,players:mapped.length,revision:result.revision,outcome:result.outcome},false);
+    await recordAudit(request,'ds_team_'+mode,{season,date:eventDate,team,players:mapped.length,revision:result.revision,outcome:result.outcome,opponent:result.opponent},false);
     return json(result);
    }
    case 'member_squad':{
