@@ -10,6 +10,7 @@ import {GET as reportsPage} from '../lib/r4-reports-page.mjs';
 import {GET as nicknamesPage} from '../lib/r4-nicknames-page.mjs';
 import {GET as pollsPage} from '../lib/r4-polls-page.mjs';
 import {GET as pollsGet,POST as pollsPost} from '../lib/r4-polls-handler.mjs';
+import {buildWatchlist,watchWindow,DEFAULT_DONATION_TARGET} from '../lib/member-watchlist.mjs';
 import {buildMemberPerformance} from '../lib/member-performance.mjs';
 import {activeMembers,filterExternalRoster} from '../assets/r4-active-members.mjs';
 import {stageRange,stageForDate,weekStart} from '../assets/r4-train-rules.mjs';
@@ -294,6 +295,42 @@ export async function GET(request){
   if(q.get('audit')==='1'){
    if(!await owner(request))return json({error:'Owner account required'},403);
    return json({events:await list('utw_stat_audit',{select:'id,action,actor,created_at,reversible,undone_at,undone_by,details',order:'created_at.desc,id.desc',limit:'400'})});
+  }
+  if(q.get('watchlist')==='1'){
+   const actor=await sessionUser(request);
+   if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
+   const today=new Date(Date.now()-7200000).toISOString().slice(0,10);
+   const {from,to}=watchWindow(today);
+   const target=q.has('donation')?Number(q.get('donation')):DEFAULT_DONATION_TARGET;
+   if(!Number.isSafeInteger(target)||target<0||target>1000000000)return json({error:'Invalid donation target'},400);
+   const range=(field)=>({and:'('+field+'.gte.'+from+','+field+'.lte.'+to+')'});
+   const [members,aliases,source,sourceAliases,daily,weekly,donations,polls,ds,runs,evidenceResult]=await Promise.all([
+    listAllTrainRows('utw_stat_members',{select:'id,display_name,archived_at',order:'id.asc'}),
+    listAllTrainRows('utw_stat_aliases',{select:'alias_key,alias,member_id',order:'alias_key.asc'}),
+    listAllTrainRows('utw_duel_backup_members',{select:'source_member_id,name',order:'source_member_id.asc'}),
+    listAllTrainRows('utw_duel_backup_aliases',{select:'source_member_id,alias',order:'source_member_id.asc,alias.asc'}),
+    listAllTrainRows('utw_duel_backup_vs_daily',{select:'source_member_id,week_start,day_number,points',week_start:'gte.'+dateAdd(from,-6),order:'week_start.asc,day_number.asc,source_member_id.asc'}),
+    listAllTrainRows('utw_duel_backup_vs_weekly',{select:'source_member_id,week_start,points',...range('week_start'),order:'week_start.asc,source_member_id.asc'}),
+    listAllTrainRows('utw_duel_backup_donations_weekly',{select:'source_member_id,week_start,points',...range('week_start'),order:'week_start.asc,source_member_id.asc'}),
+    listAllTrainRows('utw_poll_events',{select:'id,event_date,event_type,title,status,roster',status:'eq.finalized',...range('event_date'),order:'event_date.asc,id.asc'}),
+    listAllTrainRows('utw_ds_team_rankings',{select:'event_date,team,rows',...range('event_date'),order:'event_date.asc,id.asc'}),
+    list('utw_duel_backup_runs',{select:'finished_at,status',status:'eq.success',order:'finished_at.desc',limit:'1'}),
+    listAllTrainRows('utw_watchlist_evidence',{select:'member_id,event_date,kind,event,status,note',event_date:'lte.'+to,order:'event_date.asc,member_id.asc,kind.asc,event.asc'}).then(rows=>({rows,available:true})).catch(()=>({rows:[],available:false}))
+   ]);
+   const votes=(await Promise.all(polls.map(p=>listAllTrainRows('utw_poll_votes',{select:'poll_id,member_id,response',poll_id:'eq.'+p.id,order:'member_id.asc'})))).flat();
+   const resolve=resolveNames(members,aliases);
+   const sourceMap=new Map(),unmatched=[];
+   for(const row of source){
+    const ids=new Set([row.name,...sourceAliases.filter(a=>a.source_member_id===row.source_member_id).map(a=>a.alias)].map(resolve).filter(Boolean));
+    if(ids.size===1)sourceMap.set(row.source_member_id,[...ids][0]);else unmatched.push(row.name);
+   }
+   const mapped=(rows,isDaily=false)=>rows.map(r=>({memberId:sourceMap.get(r.source_member_id),date:isDaily?dateAdd(r.week_start,r.day_number-1):r.week_start,points:r.points})).filter(r=>r.memberId);
+   const reviewStarts={};
+   for(const r of evidenceResult.rows.filter(r=>r.kind==='review_start'&&r.status==='reset'))reviewStarts[r.member_id]=r.event_date;
+   const attendance=evidenceResult.rows.filter(r=>r.kind==='war').map(r=>({...r,memberId:r.member_id,date:r.event_date}));
+   const storm=ds.flatMap(r=>(Array.isArray(r.rows)?r.rows:[]).map(x=>({memberId:x.member_id,date:r.event_date,team:r.team,points:x.points})));
+   const rows=buildWatchlist({members,daily:mapped(daily,true),weekly:mapped(weekly),donations:mapped(donations),polls,votes,ds:storm,attendance,from,to,donationTarget:target,attendanceAvailable:evidenceResult.available,reviewStarts});
+   return json({from,to,today,donationTarget:target,backupAt:runs[0]?.finished_at||null,pollCount:polls.length,attendanceAvailable:evidenceResult.available,unmatched,rows});
   }
   if(q.get('member_report')==='1'){
    const from=q.get('from'),to=q.get('to'),season=q.get('season');
@@ -621,6 +658,21 @@ export async function POST(request){
   if(raw.length>150000)return json({error:'Request too large'},413);
   const body=JSON.parse(raw);
   switch(body.action){
+   case 'watchlist_evidence':{
+    const actor=await sessionUser(request);
+    if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
+    const {member_id,event_date,kind,status}=body;
+    const event=kind==='review_start'?'Ownership / membership reset':clean(body.event,100);
+    const today=new Date(Date.now()-7200000).toISOString().slice(0,10);
+    if(!uuid(member_id)||!isoDate(event_date)||event_date>today||!event||
+      !(kind==='war'&&['attended','missed','no_show','excused','unknown'].includes(status)||kind==='review_start'&&['reset','unknown'].includes(status)))
+     return json({error:'Invalid watchlist evidence'},400);
+    const member=await list('utw_stat_members',{select:'id',id:'eq.'+member_id,archived_at:'is.null'});
+    if(member.length!==1)return json({error:'Active member required'},400);
+    await db('utw_watchlist_evidence?on_conflict=member_id,event_date,kind,event',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({member_id,event_date,kind,event,status,note:clean(body.note,500),updated_by:String(actor.username||actor.display_name||'R4').slice(0,80),updated_at:new Date().toISOString()})});
+    await recordAudit(request,'watchlist_evidence',{member_id,event_date,kind,event,status},false);
+    return json({ok:true});
+   }
    case 'double_train_save': case 'double_train_delete': return await writeDoubleTrain(request,body);
    case 'double_train_draw': return await spinDoubleTrain(request,body);
    case 'vs_save_tie_roulette': case 'vs_save_tie_manual': return await resolveContestTies(request,body);
