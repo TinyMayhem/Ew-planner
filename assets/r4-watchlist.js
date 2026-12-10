@@ -7,7 +7,7 @@ let data=null,busy=false;
 function metric(m,key){
  const c=m.categories[key],box=el('div',null,'watch-metric');
  box.append(el('small',names[key]));
- if(key==='ds'){box.append(el('strong',c.recorded?c.recorded+' played':'Not recorded'),el('small',c.recorded?'−'+m.dsCredit+' risk points':'No penalty'));return box}
+ if(key==='ds'){box.append(el('strong',c.recorded?c.recorded+' played':'Not recorded'),el('small',c.recorded?'−'+m.dsCredit+' risk points':'No automatic penalty'));if(c.noShows?.length)box.append(el('small',c.noShows.length+' manually confirmed no-show record(s) · context only'));return box}
  if(!c.recorded){box.append(el('strong','Unknown'));if(key==='war'&&c.excused)box.append(el('small',c.excused+' excused'));return box}
  box.append(el('strong',c.misses+'/'+c.recorded+(key==='poll'?' unanswered':key==='war'?' missed':' below'),c.flag?'report-low':''));
  box.append(el('small',c.flag?'+'+c.points+' risk':key==='poll'?c.no+' No votes · neutral':key==='war'?(c.noShows||0)+' verified no-shows':'Avg '+fmt(c.average??0)));
@@ -27,6 +27,7 @@ function details(m){
    else label+=fmt(r.points)+(key==='ds'?' · Team '+String(r.team).toUpperCase():'');
    group.append(el('p',label,'stat-muted'));
   }
+  if(key==='ds')for(const r of c.noShows||[])group.append(el('p',r.date+' · Team '+String(r.team).toUpperCase()+' · Confirmed no-show'+(r.note?' · '+r.note:''),'stat-muted'));
   groups.append(group);
  }
  section.append(groups);if(m.reviewStart)section.append(el('p','Review history begins '+m.reviewStart,'stat-muted'));
@@ -48,6 +49,7 @@ function render(){
   const tags=el('div',null,'watch-tags');
   for(const key of m.flags)tags.append(el('span',names[key],'watch-tag'));
   if(m.dsCredit)tags.append(el('span','DS +'+m.dsCredit,'watch-credit'));
+  if(m.categories.ds.noShows?.length)tags.append(el('span','DS no-show record','watch-tag'));
   if(!m.flags.length&&!m.dsCredit)tags.append(el('span','No repeated flags','stat-muted'));
   right.append(el('span',levels[m.level],'watch-level watch-'+m.level),el('small',m.risk+'/100 risk'));
   head.append(identity,tags,right);row.append(head);
