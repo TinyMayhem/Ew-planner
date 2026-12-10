@@ -20,7 +20,7 @@ declare
  next_opponent text;
  next_outcome text;
 begin
- if p_date is null or p_team not in ('a','b') or p_mode not in ('append','replace','match_details')
+ if p_date is null or p_team not in ('a','b') or p_mode not in ('append','replace','clear','match_details')
    or p_revision is null or p_revision < 0
    or p_actor is null or char_length(trim(p_actor)) not between 2 and 80
    or (p_outcome is not null and p_outcome not in ('win','loss'))
