@@ -727,9 +727,9 @@ export async function POST(request){
     if(!isoDate(date)||typeof season!=='string'||!/^[a-z0-9-]{2,30}$/.test(season)||
      !['a','b'].includes(team)||!Number.isInteger(revision)||revision<0)
      return json({error:'Choose a saved DS team and valid event date'},400);
-    const result=await db('rpc/utw_ds_team_apply_outcome',{method:'POST',body:JSON.stringify({
+    const result=await db('rpc/utw_ds_team_apply_match',{method:'POST',body:JSON.stringify({
      p_season:season,p_date:date,p_team:team,p_mode:'clear',p_rows:[],
-     p_revision:revision,p_actor:String(actor.username||actor.display_name||'R4').slice(0,80),p_outcome:null
+     p_revision:revision,p_actor:String(actor.username||actor.display_name||'R4').slice(0,80),p_outcome:null,p_opponent:null
     })});
     await recordAudit(request,'ds_team_clear',{season,date,team,revision:result.revision},false);
     return json(result);
