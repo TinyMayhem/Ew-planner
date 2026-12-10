@@ -14,6 +14,19 @@ export function parseDsCsvOutcome(raw){
  if(results.size>1)throw Error('A team CSV must have one consistent match result. Split different matches into separate files.');
  return [...results][0]||null;
 }
+export function parseDsCsvOpponent(raw){
+ const {head,matrix}=parseCsv(raw);
+ const col=head.findIndex(h=>['opponent','opponentname','opponentalliance','opponentserveralliance','enemy','enemyalliance','opposingalliance'].includes(norm(h).replace(/[^a-z]/g,'')));
+ if(col<0)return null;
+ const opponents=new Map();
+ for(const row of matrix){
+  const value=String(row[col]??'').trim().replace(/\s+/g,' ');if(!value)continue;
+  if(value.length>120||/[\x00-\x1f\x7f]/.test(value))throw Error('Opponent must be at most 120 characters.');
+  opponents.set(norm(value),value);
+ }
+ if(opponents.size>1)throw Error('A team CSV must have one opponent. Split different matches into separate files.');
+ return [...opponents.values()][0]||null;
+}
 export function parseDsCsv(raw){
  const {head,matrix}=parseCsv(raw);
  const names=head.map(h=>norm(h).replace(/[ _-]+/g,''));
