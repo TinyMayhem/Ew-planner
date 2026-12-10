@@ -296,6 +296,18 @@ export async function GET(request){
    if(!await owner(request))return json({error:'Owner account required'},403);
    return json({events:await list('utw_stat_audit',{select:'id,action,actor,created_at,reversible,undone_at,undone_by,details',order:'created_at.desc,id.desc',limit:'400'})});
   }
+  if(q.get('ds_no_shows')==='1'){
+   const actor=await sessionUser(request);
+   if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
+   const from=q.get('from'),to=q.get('to'),team=q.get('team');
+   if((from&&!isoDate(from))||(to&&!isoDate(to))||(from&&to&&from>to)||(team&&!['a','b'].includes(team)))return json({error:'Invalid filters'},400);
+   const filters={select:'member_id,event_date,team,status,note,updated_by,updated_at',order:'event_date.desc,team.asc,member_id.asc'};
+   if(from&&to)filters.and='(event_date.gte.'+from+',event_date.lte.'+to+')';
+   else if(from)filters.event_date='gte.'+from;else if(to)filters.event_date='lte.'+to;
+   if(team)filters.team='eq.'+team;
+   const [members,rows]=await Promise.all([listAllTrainRows('utw_stat_members',{select:'id,display_name,archived_at',order:'id.asc'}),listAllTrainRows('utw_ds_no_shows',filters)]);
+   return json({members:members.filter(m=>!m.archived_at),rows:rows.map(r=>({...r,name:members.find(m=>m.id===r.member_id)?.display_name||'Unknown member'}))});
+  }
   if(q.get('watchlist')==='1'){
    const actor=await sessionUser(request);
    if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
@@ -304,7 +316,7 @@ export async function GET(request){
    const target=q.has('donation')?Number(q.get('donation')):DEFAULT_DONATION_TARGET;
    if(!Number.isSafeInteger(target)||target<0||target>1000000000)return json({error:'Invalid donation target'},400);
    const range=(field)=>({and:'('+field+'.gte.'+from+','+field+'.lte.'+to+')'});
-   const [members,aliases,source,sourceAliases,daily,weekly,donations,polls,ds,runs,evidenceResult]=await Promise.all([
+   const [members,aliases,source,sourceAliases,daily,weekly,donations,polls,ds,runs,evidenceResult,dsNoShows]=await Promise.all([
     listAllTrainRows('utw_stat_members',{select:'id,display_name,archived_at',order:'id.asc'}),
     listAllTrainRows('utw_stat_aliases',{select:'alias_key,alias,member_id',order:'alias_key.asc'}),
     listAllTrainRows('utw_duel_backup_members',{select:'source_member_id,name',order:'source_member_id.asc'}),
@@ -315,7 +327,8 @@ export async function GET(request){
     listAllTrainRows('utw_poll_events',{select:'id,event_date,event_type,title,status,roster',status:'eq.finalized',...range('event_date'),order:'event_date.asc,id.asc'}),
     listAllTrainRows('utw_ds_team_rankings',{select:'event_date,team,rows',...range('event_date'),order:'event_date.asc,id.asc'}),
     list('utw_duel_backup_runs',{select:'finished_at,status',status:'eq.success',order:'finished_at.desc',limit:'1'}),
-    listAllTrainRows('utw_watchlist_evidence',{select:'member_id,event_date,kind,event,status,note',event_date:'lte.'+to,order:'event_date.asc,member_id.asc,kind.asc,event.asc'}).then(rows=>({rows,available:true})).catch(()=>({rows:[],available:false}))
+    listAllTrainRows('utw_watchlist_evidence',{select:'member_id,event_date,kind,event,status,note',event_date:'lte.'+to,order:'event_date.asc,member_id.asc,kind.asc,event.asc'}).then(rows=>({rows,available:true})).catch(()=>({rows:[],available:false})),
+    listAllTrainRows('utw_ds_no_shows',{select:'member_id,event_date,team,status,note',status:'eq.confirmed',...range('event_date'),order:'event_date.asc,team.asc,member_id.asc'})
    ]);
    const votes=(await Promise.all(polls.map(p=>listAllTrainRows('utw_poll_votes',{select:'poll_id,member_id,response',poll_id:'eq.'+p.id,order:'member_id.asc'})))).flat();
    const resolve=resolveNames(members,aliases);
@@ -330,6 +343,7 @@ export async function GET(request){
    const attendance=evidenceResult.rows.filter(r=>r.kind==='war').map(r=>({...r,memberId:r.member_id,date:r.event_date}));
    const storm=ds.flatMap(r=>(Array.isArray(r.rows)?r.rows:[]).map(x=>({memberId:x.member_id,date:r.event_date,team:r.team,points:x.points})));
    const rows=buildWatchlist({members,daily:mapped(daily,true),weekly:mapped(weekly),donations:mapped(donations),polls,votes,ds:storm,attendance,from,to,donationTarget:target,attendanceAvailable:evidenceResult.available,reviewStarts});
+   for(const row of rows){row.categories.ds.noShows=dsNoShows.filter(r=>r.member_id===row.id&&r.event_date>=(row.reviewStart||from)&&!storm.some(x=>x.memberId===row.id&&x.date===r.event_date&&x.team===r.team&&Number(x.points)>0)).map(r=>({date:r.event_date,team:r.team,note:r.note}));}
    return json({from,to,today,donationTarget:target,backupAt:runs[0]?.finished_at||null,pollCount:polls.length,attendanceAvailable:evidenceResult.available,unmatched,rows});
   }
   if(q.get('member_report')==='1'){
@@ -658,6 +672,26 @@ export async function POST(request){
   if(raw.length>150000)return json({error:'Request too large'},413);
   const body=JSON.parse(raw);
   switch(body.action){
+   case 'ds_no_show':{
+    const actor=await sessionUser(request);
+    if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
+    const {member_id,event_date,team,status}=body;
+    const today=new Date(Date.now()-7200000).toISOString().slice(0,10);
+    if(!uuid(member_id)||!isoDate(event_date)||event_date>today||!['a','b'].includes(team)||!['confirmed','cleared'].includes(status))return json({error:'Invalid DS no-show record'},400);
+    if(status==='confirmed'&&body.confirmed!==true)return json({error:'Confirm the player was expected to attend and did not show up, not merely a substitute who could not enter.'},400);
+    const member=await list('utw_stat_members',{select:'id,archived_at',id:'eq.'+member_id});
+    if(member.length!==1||status==='confirmed'&&member[0].archived_at)return json({error:'Choose an active member'},400);
+    if(status==='confirmed'){
+     const reports=await listAllTrainRows('utw_ds_team_rankings',{select:'rows',event_date:'eq.'+event_date,team:'eq.'+team,order:'id.asc'});
+     if(reports.some(r=>Array.isArray(r.rows)&&r.rows.some(x=>x.member_id===member_id&&Number(x.points)>0)))return json({error:'This member already has positive DS points for this match. Review the scoreboard instead.'},409);
+    }else{
+     const existing=await list('utw_ds_no_shows',{select:'member_id',member_id:'eq.'+member_id,event_date:'eq.'+event_date,team:'eq.'+team});
+     if(!existing.length)return json({error:'No saved record to clear'},404);
+    }
+    await db('utw_ds_no_shows?on_conflict=member_id,event_date,team',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({member_id,event_date,team,status,note:clean(body.note,500),updated_by:String(actor.username||actor.display_name||'R4').slice(0,80),updated_at:new Date().toISOString()})});
+    await recordAudit(request,'ds_no_show_'+status,{member_id,event_date,team,note:clean(body.note,500)},false);
+    return json({ok:true});
+   }
    case 'watchlist_evidence':{
     const actor=await sessionUser(request);
     if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
