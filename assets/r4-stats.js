@@ -733,6 +733,13 @@ function legacyKey(value){
  if(current)return canonical(current.display_name);
  return knownLegacyNames[k]||k;
 }
+function displayTrainNumber(a){
+ const n=Number(a.train_no||String(a.slot||'').match(/^Train ([12])\b/i)?.[1]);
+ return n===2?2:1;
+}
+function displayTrainSlot(a){
+ const n=displayTrainNumber(a);return 'Train '+n+' · '+(n===1?'00:00':'12:00')+' ST';
+}
 function trainRecords(){
  const liveDates=new Set((state.data?.awards||[]).map(a=>a.train_date));
  const legacy=(state.data?.trainLegacy||[]).filter(a=>!liveDates.has(a.train_date)).map(a=>({
@@ -743,7 +750,7 @@ function trainRecords(){
   ...a,member_id:legacyKey(memberName(a.member_id)),vip_member_id:a.vip_member_id?legacyKey(memberName(a.vip_member_id)):'',
   driverName:memberName(a.member_id),vipName:a.vip_member_id?memberName(a.vip_member_id):'Not recorded',legacy:false
  }));
- return [...legacy,...live].sort((a,b)=>a.train_date.localeCompare(b.train_date));
+ return [...legacy,...live].sort((a,b)=>a.train_date.localeCompare(b.train_date)||displayTrainNumber(a)-displayTrainNumber(b));
 }
 function labelForTrainKey(key){
  const record=trainRecords().find(a=>a.member_id===key||a.vip_member_id===key);
@@ -826,10 +833,11 @@ function trainCalendar(){
    const date=trainAddDays(range.start,w*7+d),td=text('td',null,'train-cell'),current=schedule.get(date)||[];
    const dateBtn=text('button',date.slice(5),'train-date-button');dateBtn.type='button';dateBtn.title='Select '+date+' for train planning';
    dateBtn.addEventListener('click',()=>{if(date>='2026-12-07'){document.dispatchEvent(new CustomEvent('utw-double-train-plan',{detail:{date}}));return;}$('historical-train-scheduler').open=true;$('train-date').value=date;const slot=current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d];$('train-slot').value=slot;$('train-source').value=inferTrainMode(slot,current[0]?.source);opt('train-member',true);opt('train-vip',true);candidates();eligibilityWarnings();$('train-date').scrollIntoView({block:'center'})});
-   const sundayVS=date>='2026-12-07'&&d===6;td.append(dateBtn,text('small',sundayVS?'VS Rankings':current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d],'train-type'));
-   for(const award of current){
+   const sundayVS=date>='2026-12-07'&&d===6;td.append(dateBtn,text('small',sundayVS?'VS Rankings':date>='2026-12-07'?(trainLabelForDate(state.trainStage,date)||trainLabel[d]):(current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d]),'train-type'));
+   for(const award of (date>='2026-12-07'?[1,2].map(n=>current.find(a=>displayTrainNumber(a)===n)||{pendingTrainNo:n}):current)){
+    if(award.pendingTrainNo){td.append(text('small',displayTrainSlot({train_no:award.pendingTrainNo})+' · Pending Assignment','train-unassigned'));continue;}
     const item=text('div',null,'train-entry'+(award.legacy?' train-archive-entry':'')+(isR4Train(award)?' train-r4-entry':''));
-    if(award.train_date>='2026-12-07')item.append(text('small',sundayVS?'Train '+(Number(String(award.slot||'').match(/^Train ([12])\b/i)?.[1])||1)+' · VS Rankings':award.slot,'train-type'));item.append(text('strong','D: '+(award.legacy?displayTrainName(award.driverName):award.driverName)),text('span','VIP: '+(award.legacy?displayTrainName(award.vipName):award.vipName)));
+    if(award.train_date>='2026-12-07')item.append(text('small',displayTrainSlot(award)+(sundayVS?' · VS Rankings':''),'train-type'));item.append(text('strong','D: '+(award.legacy?displayTrainName(award.driverName):award.driverName)),text('span','VIP: '+(award.legacy?displayTrainName(award.vipName):award.vipName)));
     if(award.legacy)item.append(text('small','Spreadsheet history','train-archive-note'));
     if(isR4Train(award))item.append(text('small','R4 train · separate eligibility','train-archive-note'));
     if(award.notes)item.append(text('small',award.notes,'train-archive-note'));
@@ -841,7 +849,7 @@ function trainCalendar(){
     if(issues.length){item.classList.add('train-entry-warning');item.append(text('small','⚠ Review repeat recipient','train-issue'));stageIssues.push(...issues)}
     td.append(item);
    }
-   if(date>='2026-12-07'){for(const n of [1,2])if(!current.some(a=>(Number((a.slot||'').match(/^Train ([12])\b/i)?.[1])||1)===n))td.append(text('small','Train '+n+' · Pending Assignment','train-unassigned'));}else if(!current.length)td.append(text('small','Unassigned','train-unassigned'));
+   if(date<'2026-12-07'&&!current.length)td.append(text('small','Unassigned','train-unassigned'));
    row.append(td);
   }
   tbody.append(row);
@@ -855,7 +863,7 @@ function trainCalendar(){
 
 function trainHistory(){
  const root=$('train-history');root.replaceChildren();if(!state.data.awards.length){root.append(elEmpty('The spreadsheet archive is displayed above. No editable train assignments have been added for this Stage.'));return}
- for(const award of state.data.awards){const row=text('div',null,'stat-row');row.append(text('strong',award.train_date+' · '+award.slot+' · Conductor: '+memberName(award.member_id)+' · VIP: '+(award.vip_member_id?memberName(award.vip_member_id):'Not recorded')));row.append(text('p',award.source.toUpperCase()+(award.reason?' · '+award.reason:''),'stat-muted'));
+ for(const award of [...state.data.awards].sort((a,b)=>b.train_date.localeCompare(a.train_date)||displayTrainNumber(a)-displayTrainNumber(b))){const row=text('div',null,'stat-row');row.append(text('strong',award.train_date+' · '+(award.train_date>='2026-12-07'?displayTrainSlot(award):award.slot)+' · Conductor: '+memberName(award.member_id)+' · VIP: '+(award.vip_member_id?memberName(award.vip_member_id):'Not recorded')));row.append(text('p',award.source.toUpperCase()+(award.reason?' · '+award.reason:''),'stat-muted'));
   const edit=text('button','Edit conductor / VIP','stat-button');edit.type='button';edit.addEventListener('click',()=>{
    if(award.train_date>='2026-12-07'){const trainNo=Number(String(award.slot||'').match(/^Train ([12])\b/i)?.[1]);document.dispatchEvent(new CustomEvent('utw-double-train-plan',{detail:{date:award.train_date,trainNo}}));return;}const existing=row.querySelector('.train-edit');if(existing){existing.remove();return}
    const fields=text('div',null,'train-edit stat-fields');
