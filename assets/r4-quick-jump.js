@@ -86,5 +86,15 @@ if((main&&!main.querySelector('.r4-login'))||hive){
  if(hive)hive.addEventListener('scroll',syncTop,{capture:true,passive:true});
  back.onclick=()=>{hive?.querySelector('.sidebar')?.scrollTo({top:0,behavior:reduced()});window.scrollTo({top:0,behavior:reduced()});};
  refresh();syncTop();
- if(hive){const observer=new MutationObserver(()=>{if(!nav.isConnected&&mounted())refresh()});observer.observe(hive,{childList:true,subtree:true})}
+ let scheduled=false;
+ const scheduleRefresh=()=>{if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;refresh()})};
+ const observer=new MutationObserver(records=>{
+  if(!nav.isConnected){if(mounted())scheduleRefresh();return}
+  for(const r of records){
+   if(nav.contains(r.target))continue;
+   if(r.target.closest?.('#watch-rows,#poll-review-list,#audit-events,#ds-archive-list,#ds-team-boards'))continue;
+   if(r.type==='attributes'||[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&(n.matches?.('h2,article.stat-card,details.stat-card,section.panel')||n.querySelector?.('h2,details.stat-card > summary')))){scheduleRefresh();break}
+  }
+ });
+ observer.observe(main||hive,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
 }
