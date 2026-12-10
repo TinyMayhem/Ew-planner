@@ -316,7 +316,7 @@ export async function GET(request){
    const target=q.has('donation')?Number(q.get('donation')):DEFAULT_DONATION_TARGET;
    if(!Number.isSafeInteger(target)||target<0||target>1000000000)return json({error:'Invalid donation target'},400);
    const range=(field)=>({and:'('+field+'.gte.'+from+','+field+'.lte.'+to+')'});
-   const [members,aliases,source,sourceAliases,daily,weekly,donations,polls,ds,runs,evidenceResult]=await Promise.all([
+   const [members,aliases,source,sourceAliases,daily,weekly,donations,polls,ds,runs,evidenceResult,dsNoShows]=await Promise.all([
     listAllTrainRows('utw_stat_members',{select:'id,display_name,archived_at',order:'id.asc'}),
     listAllTrainRows('utw_stat_aliases',{select:'alias_key,alias,member_id',order:'alias_key.asc'}),
     listAllTrainRows('utw_duel_backup_members',{select:'source_member_id,name',order:'source_member_id.asc'}),
@@ -327,7 +327,8 @@ export async function GET(request){
     listAllTrainRows('utw_poll_events',{select:'id,event_date,event_type,title,status,roster',status:'eq.finalized',...range('event_date'),order:'event_date.asc,id.asc'}),
     listAllTrainRows('utw_ds_team_rankings',{select:'event_date,team,rows',...range('event_date'),order:'event_date.asc,id.asc'}),
     list('utw_duel_backup_runs',{select:'finished_at,status',status:'eq.success',order:'finished_at.desc',limit:'1'}),
-    listAllTrainRows('utw_watchlist_evidence',{select:'member_id,event_date,kind,event,status,note',event_date:'lte.'+to,order:'event_date.asc,member_id.asc,kind.asc,event.asc'}).then(rows=>({rows,available:true})).catch(()=>({rows:[],available:false}))
+    listAllTrainRows('utw_watchlist_evidence',{select:'member_id,event_date,kind,event,status,note',event_date:'lte.'+to,order:'event_date.asc,member_id.asc,kind.asc,event.asc'}).then(rows=>({rows,available:true})).catch(()=>({rows:[],available:false})),
+    listAllTrainRows('utw_ds_no_shows',{select:'member_id,event_date,team,status,note',status:'eq.confirmed',...range('event_date'),order:'event_date.asc,team.asc,member_id.asc'})
    ]);
    const votes=(await Promise.all(polls.map(p=>listAllTrainRows('utw_poll_votes',{select:'poll_id,member_id,response',poll_id:'eq.'+p.id,order:'member_id.asc'})))).flat();
    const resolve=resolveNames(members,aliases);
@@ -342,6 +343,7 @@ export async function GET(request){
    const attendance=evidenceResult.rows.filter(r=>r.kind==='war').map(r=>({...r,memberId:r.member_id,date:r.event_date}));
    const storm=ds.flatMap(r=>(Array.isArray(r.rows)?r.rows:[]).map(x=>({memberId:x.member_id,date:r.event_date,team:r.team,points:x.points})));
    const rows=buildWatchlist({members,daily:mapped(daily,true),weekly:mapped(weekly),donations:mapped(donations),polls,votes,ds:storm,attendance,from,to,donationTarget:target,attendanceAvailable:evidenceResult.available,reviewStarts});
+   for(const row of rows){row.categories.ds.noShows=dsNoShows.filter(r=>r.member_id===row.id&&r.event_date>=(row.reviewStart||from)&&!storm.some(x=>x.memberId===row.id&&x.date===r.event_date&&x.team===r.team&&Number(x.points)>0)).map(r=>({date:r.event_date,team:r.team,note:r.note}));}
    return json({from,to,today,donationTarget:target,backupAt:runs[0]?.finished_at||null,pollCount:polls.length,attendanceAvailable:evidenceResult.available,unmatched,rows});
   }
   if(q.get('member_report')==='1'){
