@@ -6,7 +6,7 @@ import {trainLabelForDate} from './r4-train-schedule.mjs';
 import {initScreenshotWizard} from './r4-screenshot-wizard.mjs?version=active-pickers-ds-cleanup-20261124';
 import {initConductorSearch} from './r4-conductor-search.mjs';
 import {initTrainHistoryChecker} from './r4-train-history-checker.mjs';
-import {parseDsCsv,parseDsCsvOutcome,matchDsCsvRows} from './r4-ds-csv.mjs';
+import {parseDsCsv,parseDsCsvOutcome,parseDsCsvOpponent,matchDsCsvRows} from './r4-ds-csv.mjs';
 
 (()=>{'use strict';
 const $=id=>document.getElementById(id), fmt=n=>Number(n).toLocaleString('en-CA');
@@ -280,24 +280,25 @@ function memberFields(){
  directory();
 }
 const dsOutcomeLabel=v=>v==='win'?'Win':v==='loss'?'Loss':'Result not recorded';
-const dsPodiumTeamLabel=v=>v==='a'?'Team A':v==='b'?'Team B':'Team not recorded';
-function podiumTeamControl(p){
- const wrap=text('div',null,'stat-inline'),label=text('label','Podium team'),select=document.createElement('select');
- for(const [value,title] of [['','Not recorded'],['a','Team A'],['b','Team B']])select.append(new Option(title,value));
- select.value=p.team||'';label.append(select);
- const save=text('button','Save team','stat-button');save.type='button';
- save.onclick=()=>action(()=>post({action:'ds_podium_team',id:p.id,team:select.value||null}),'Podium team updated.');
- wrap.append(label,save);return wrap;
-}
-function dsHistory(){
- const root=$('ds-history');root.replaceChildren();const data=state.data.ds;if(!data.length){root.append(elEmpty('No DS results uploaded this week.'));return}
- for(const d of data){const card=text('article',null,'stat-row');
-  card.append(text('strong',d.event_date+' · '+dsPodiumTeamLabel(d.team)+(d.opponent?' · vs '+d.opponent:'')));
-  const ol=text('p','🥇 '+memberName(d.first_member)+(d.second_member?'  ·  🥈 '+memberName(d.second_member):'')+(d.third_member?'  ·  🥉 '+memberName(d.third_member):''));card.append(ol);
-  if(d.notes)card.append(text('p',d.notes,'stat-muted'));card.append(podiumTeamControl(d));
-  const remove=text('button','Delete DS record','stat-button');remove.type='button';remove.addEventListener('click',()=>{if(confirm('Remove Desert Storm result from '+d.event_date+'? The owner can undo this.'))action(()=>post({action:'delete_ds',id:d.id}),'DS result removed and audited.')});card.append(remove);
-  const a=text('a','Open original screenshot');a.href='/api/r4-stats?image='+encodeURIComponent(d.id);a.target='_blank';a.rel='noopener';const image=document.createElement('img');image.src=a.href;image.alt='DS evidence screenshot';image.loading='lazy';image.className='stat-evidence';a.prepend(image);card.append(a);root.append(card);
- }
+const dsOpponentLabel=v=>v?'vs '+v:'Opponent not recorded';
+function dsMatchEditor(board,season){
+ const wrap=text('div',null,'stat-fields');
+ const opponentLabel=text('label','Opponent (server / alliance)'),opponent=document.createElement('input');
+ opponent.type='text';opponent.maxLength=120;opponent.placeholder='e.g. 1403 AAPC';opponent.value=board.opponent||'';opponentLabel.append(opponent);
+ const resultLabel=text('label','Match result'),result=document.createElement('select');
+ for(const [value,label] of [['','Not recorded / keep saved result'],['win','Win'],['loss','Loss']])result.append(new Option(label,value));
+ result.value=board.outcome||'';resultLabel.append(result);
+ const save=text('button','Save match details','stat-button primary'),status=text('p','','stat-muted');save.type='button';status.setAttribute('role','status');
+ save.onclick=async()=>{
+  if(season!==state.season){status.textContent='Season changed. Refresh the scoreboard.';return}
+  save.disabled=true;status.textContent='Saving…';
+  try{
+   await post({action:'ds_match_details',season_id:season,event_date:board.event_date,team:board.team,revision:board.revision,opponent:opponent.value.trim(),outcome:result.value||null});
+   notice('Saved Team '+board.team.toUpperCase()+' match details. Scores unchanged.');
+   await dsTeamBoards();void loadDsArchive();
+  }catch(e){status.textContent=e.message;save.disabled=false;}
+ };
+ wrap.append(opponentLabel,resultLabel,save,status);return wrap;
 }
 let dsArchiveSequence=0,dsArchiveData=null;
 const dsArchiveTime=v=>v?new Date(v).toLocaleString():'Unknown date';
@@ -322,9 +323,8 @@ function renderDsArchive(){
  const dateMatch=date=>(!from||date>=from)&&(!to||date<=to);
  const playerMatch=id=>!query||normalize(memberName(id)).includes(query)||aliases().some(a=>a.member_id===id&&normalize(a.alias).includes(query));
  const dates=new Map();
- const group=date=>{if(!dates.has(date))dates.set(date,{teams:[],podium:[]});return dates.get(date)};
- for(const board of dsArchiveData.teams||[])if(dateMatch(board.event_date)&&team!=='legacy'&&(!team||board.team===team)&&(!query||board.rows.some(row=>playerMatch(row.member_id))))group(board.event_date).teams.push(board);
- for(const podium of dsArchiveData.podium||[])if(dateMatch(podium.event_date)&&(!team||team==='legacy'||podium.team===team)&&(!query||[podium.first_member,podium.second_member,podium.third_member].filter(Boolean).some(playerMatch)))group(podium.event_date).podium.push(podium);
+ const group=date=>{if(!dates.has(date))dates.set(date,{teams:[]});return dates.get(date)};
+ for(const board of dsArchiveData.teams||[])if(dateMatch(board.event_date)&&(!team||board.team===team)&&(!query||board.rows.some(row=>playerMatch(row.member_id))))group(board.event_date).teams.push(board);
  $('ds-archive-summary').textContent=dates.size+' match date'+(dates.size===1?'':'s')+(query?' matching player search':'')+' · selected season';
  for(const [date,record] of [...dates].sort((a,b)=>b[0].localeCompare(a[0]))){
   const card=text('article',null,'stat-card');card.append(text('h3',date));
@@ -334,26 +334,22 @@ function renderDsArchive(){
    if(!board){if(!query)card.append(text('p','Team '+key.toUpperCase()+': not uploaded','stat-muted'));continue}
    const ranked=[...board.rows].sort((a,b)=>Number(b.points)-Number(a.points));
    const detail=text('details');detail.open=!!query;
-   detail.append(text('summary','Team '+key.toUpperCase()+' · '+dsOutcomeLabel(board.outcome)+' · '+ranked.length+' scored members'+(!ranked.length?' (cleared)':'')));
+   detail.append(text('summary','Team '+key.toUpperCase()+' · '+dsOutcomeLabel(board.outcome)+' · '+dsOpponentLabel(board.opponent)+' · '+ranked.length+' scored members'+(!ranked.length?' (cleared)':'')));
    detail.append(text('p','Last updated by '+board.updated_by+' · '+dsArchiveTime(board.updated_at)+' · revision '+board.revision,'stat-muted'));
    ranked.forEach((row,index)=>{if(!playerMatch(row.member_id))return;const line=text('div',null,'stat-row');line.append(text('strong','#'+(index+1)+' '+memberName(row.member_id)),text('span',fmt(row.points)+' pts','stat-muted'));detail.append(line)});
    const download=text('button','Download Team '+key.toUpperCase()+' CSV','stat-button');
    download.type='button';download.onclick=()=>{
-    const csv=[['member_name','points','outcome'],...ranked.map(row=>[memberName(row.member_id),row.points,board.outcome||''])].map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');
+    const csv=[['member_name','points','outcome','opponent'],...ranked.map(row=>[memberName(row.member_id),row.points,board.outcome||'',board.opponent||''])].map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');
     const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='utw-ds-team-'+key+'-'+date+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
    };
    const edit=text('button','View / edit Team '+key.toUpperCase(),'stat-button');edit.type='button';edit.onclick=()=>{$('ds-date').value=date;$('ds-manual-team').value=key;void dsTeamBoards();$('ds-team-boards').scrollIntoView({block:'start',behavior:'smooth'})};
-   detail.append(download,edit);card.append(detail);
-  }
-  for(const p of record.podium){
-   const row=text('div',null,'stat-row');row.append(text('strong','Legacy podium · '+dsPodiumTeamLabel(p.team)+(p.opponent?' · vs '+p.opponent:'')),text('p',[p.first_member,p.second_member,p.third_member].map((id,i)=>id?'#'+(i+1)+' '+memberName(id):'').filter(Boolean).join(' · ')),text('small','Saved '+dsArchiveTime(p.created_at),'stat-muted'));
-   const a=text('a','Open original screenshot','stat-button');a.href='/api/r4-stats?image='+encodeURIComponent(p.id);a.target='_blank';a.rel='noopener';row.append(a,podiumTeamControl(p));card.append(row);
+   detail.append(dsMatchEditor(board,state.season),download,edit);card.append(detail);
   }
   root.append(card);
  }
  if(!dates.size)root.append(elEmpty('No saved DS matches found for these filters.'));
- const changes=(dsArchiveData.changes||[]).filter(c=>dateMatch(c.event_date)&&team!=='legacy'&&(!team||c.team===team)&&(!query||dates.has(c.event_date)&&dates.get(c.event_date).teams.some(t=>t.team===c.team)));
- for(const c of changes){const row=text('div',null,'stat-row');row.append(text('strong',c.event_date+' · Team '+c.team.toUpperCase()+' · '+c.action+(c.after_outcome?' · '+dsOutcomeLabel(c.after_outcome):'')),text('small',c.actor+' · '+dsArchiveTime(c.created_at),'stat-muted'));activity.append(row)}
+ const changes=(dsArchiveData.changes||[]).filter(c=>dateMatch(c.event_date)&&(!team||c.team===team)&&(!query||dates.has(c.event_date)&&dates.get(c.event_date).teams.some(t=>t.team===c.team)));
+ for(const c of changes){const row=text('div',null,'stat-row');row.append(text('strong',c.event_date+' · Team '+c.team.toUpperCase()+' · '+c.action+(c.after_outcome?' · '+dsOutcomeLabel(c.after_outcome):'')+(c.action==='match_details'||c.after_opponent?' · '+dsOpponentLabel(c.after_opponent):'')),text('small',c.actor+' · '+dsArchiveTime(c.created_at),'stat-muted'));activity.append(row)}
  if(!changes.length)activity.append(elEmpty('No matching team edit activity.'));
 }
 let dsBoardSequence=0;
@@ -371,9 +367,9 @@ async function dsTeamBoards(){
   for(const team of ['a','b']){
    const saved=(data.teams||[]).find(x=>x.team===team);
    const card=text('article',null,'stat-card ds-team-card');
-   card.append(text('h3','Team '+team.toUpperCase()+' · '+dsOutcomeLabel(saved?.outcome)+' · '+(saved?.rows?.length||0)+' scored members'));
+   card.append(text('h3','Team '+team.toUpperCase()+' · '+dsOutcomeLabel(saved?.outcome)+' · '+dsOpponentLabel(saved?.opponent)+' · '+(saved?.rows?.length||0)+' scored members'));
    if(saved){
-    card.append(text('p','Updated by '+saved.updated_by+' · Revision '+saved.revision,'stat-muted'));
+    card.append(text('p','Updated by '+saved.updated_by+' · Revision '+saved.revision,'stat-muted'),dsMatchEditor(saved,state.season));
     const ranked=[...saved.rows].sort((a,b)=>Number(b.points)-Number(a.points));
     for(const [i,v] of ranked.slice(0,30).entries()){
      const row=text('div',null,'stat-row');
@@ -386,8 +382,8 @@ async function dsTeamBoards(){
     const download=text('button','Download Team '+team.toUpperCase()+' CSV','stat-button');
     download.type='button';
     download.onclick=()=>{
-     const csv=[['member_name','points','outcome'],...[...saved.rows].sort((a,b)=>Number(b.points)-Number(a.points))
-       .map(x=>[memberName(x.member_id),x.points,saved.outcome||''])]
+     const csv=[['member_name','points','outcome','opponent'],...[...saved.rows].sort((a,b)=>Number(b.points)-Number(a.points))
+       .map(x=>[memberName(x.member_id),x.points,saved.outcome||'',saved.opponent||''])]
       .map(row=>row.map(value=>'"'+String(value).replaceAll('"','""')+'"').join(',')).join('\r\n');
      const url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}));
      const link=document.createElement('a');link.href=url;link.download='utw-ds-team-'+team+'-'+saved.event_date+'.csv';
@@ -422,7 +418,7 @@ const parseDsScore=raw=>{
 let dsCsvSequence=0,dsCsvBusy=false;
 const dsCsvStatus=(message,error=false)=>{const e=$('ds-csv-status');e.textContent=message;e.className=error?'stat-flag blocked':'stat-muted'};
 function resetDsCsv(){dsCsvSequence++;$('ds-csv-review').replaceChildren();dsCsvStatus('')}
-function dsCsvTarget(){return {season:state.season,date:$('ds-csv-date').value,team:$('ds-csv-team').value,mode:$('ds-csv-mode').value,outcome:$('ds-csv-outcome').value}}
+function dsCsvTarget(){return {season:state.season,date:$('ds-csv-date').value,team:$('ds-csv-team').value,mode:$('ds-csv-mode').value,outcome:$('ds-csv-outcome').value,opponent:$('ds-csv-opponent').value.trim()}}
 const dsCsvTargetKey=t=>JSON.stringify(t);
 async function previewDsCsv(){
  if(dsCsvBusy)return;
@@ -431,18 +427,19 @@ async function previewDsCsv(){
  if(file.size>200000){dsCsvStatus('CSV must be under 200 KB.',true);return}
  dsCsvBusy=true;$('ds-csv-preview').disabled=true;
  try{
-  const raw=await file.text(),rows=parseDsCsv(raw),csvOutcome=parseDsCsvOutcome(raw);
+  const raw=await file.text(),rows=parseDsCsv(raw),csvOutcome=parseDsCsvOutcome(raw),csvOpponent=parseDsCsvOpponent(raw);
+  if(target.opponent&&csvOpponent&&normalize(target.opponent)!==normalize(csvOpponent))throw Error('CSV opponent conflicts with entered opponent. Use the matching opponent or leave the input blank.');
   if(target.outcome&&csvOutcome&&target.outcome!==csvOutcome)throw Error('CSV result conflicts with selected match result. Choose the matching result or leave the selection blank.');
   const params=new URLSearchParams({ds_teams:'1',date:target.date,season:target.season});
   const response=await fetch('/api/r4-stats?'+params,{credentials:'same-origin',cache:'no-store'});
   const prior=await response.json();if(!response.ok)throw Error(prior.error||'Could not check saved team results');
   if(seq!==dsCsvSequence||dsCsvTargetKey(target)!==dsCsvTargetKey(dsCsvTarget()))return;
   const saved=(prior.teams||[]).find(t=>t.team===target.team);
-  const outcome=target.outcome||csvOutcome||null;
+  const outcome=target.outcome||csvOutcome||null,opponent=target.opponent||csvOpponent||null;
   const roster=members(),mapped=matchDsCsvRows(rows,roster,aliases());
   const root=$('ds-csv-review');
   root.append(text('h3','Review '+rows.length+' players · Team '+target.team.toUpperCase()+' · '+target.date),
-   text('p','Season: '+$('season').selectedOptions[0]?.textContent+' · '+(target.mode==='replace'?'REPLACE entire team scoreboard':'Add / update scores')+' · '+(saved?.rows?.length||0)+' existing scores · '+dsOutcomeLabel(outcome||saved?.outcome),'stat-muted'));
+   text('p','Season: '+$('season').selectedOptions[0]?.textContent+' · '+(target.mode==='replace'?'REPLACE entire team scoreboard':'Add / update scores')+' · '+(saved?.rows?.length||0)+' existing scores · '+dsOutcomeLabel(outcome||saved?.outcome)+' · '+dsOpponentLabel(opponent||saved?.opponent),'stat-muted'));
   const selectors=[];
   for(const row of mapped){
    const line=text('div',null,'stat-fields'),select=document.createElement('select');
@@ -467,8 +464,8 @@ async function previewDsCsv(){
    if(!confirm((target.mode==='replace'?'Replace the entire scoreboard with ':'Add or update ')+rows.length+' scores for Team '+target.team.toUpperCase()+' on '+target.date+'?'))return;
    dsCsvBusy=true;save.disabled=true;$('ds-csv-preview').disabled=true;
    try{
-    await post({action:'ds_team',season_id:target.season,event_date:target.date,team:target.team,mode:target.mode,revision:saved?.revision??0,rows:payload,outcome});
-    $('ds-csv-file').value='';resetDsCsv();$('ds-date').value=target.date;
+    await post({action:'ds_team',season_id:target.season,event_date:target.date,team:target.team,mode:target.mode,revision:saved?.revision??0,rows:payload,outcome,opponent});
+    $('ds-csv-file').value='';$('ds-csv-opponent').value='';resetDsCsv();$('ds-date').value=target.date;
     await dsTeamBoards();void loadDsArchive();void candidates();
     dsCsvStatus('Saved '+rows.length+' scores for Team '+target.team.toUpperCase()+' · '+target.date+'.');
    }catch(e){dsCsvStatus(e.message+' Review the CSV again before retrying.',true);save.disabled=true}
@@ -479,7 +476,7 @@ async function previewDsCsv(){
  finally{dsCsvBusy=false;$('ds-csv-preview').disabled=false}
 }
 function downloadDsCsvTemplate(){
- const url=URL.createObjectURL(new Blob(['member_name,points,outcome\r\n'],{type:'text/csv;charset=utf-8'}));
+ const url=URL.createObjectURL(new Blob(['member_name,points,outcome,opponent\r\n'],{type:'text/csv;charset=utf-8'}));
  const a=document.createElement('a');a.href=url;a.download='utw-ds-results-template.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
 }
 async function saveManualDsTeam(){
@@ -878,7 +875,7 @@ function trainHistory(){
   if(award.train_date<'2026-12-07'){const button=text('button','Remove mistaken assignment','stat-button');button.addEventListener('click',()=>{if(confirm('Delete this train assignment?'))action(()=>post({action:'delete_award',id:award.id}),'Assignment removed.')});row.append(button);}root.append(row)
  }
 }
-function render(){if(!state.data)return;overview();archive();imports();memberFields();dsHistory();void dsTeamBoards();void loadDsArchive();exceptionList();trainHistory();trainCalendar();candidates();eligibilityWarnings();trainHistoryChecker?.refresh()}
+function render(){if(!state.data)return;overview();archive();imports();memberFields();void dsTeamBoards();void loadDsArchive();exceptionList();trainHistory();trainCalendar();candidates();eligibilityWarnings();trainHistoryChecker?.refresh()}
 async function load(){
  const week=$('week').value;state.season=$('season').value;
  if(!validDate(week)||monday(week)!==week){notice('Select a Monday for the week.',true);return}
@@ -1023,7 +1020,7 @@ function wire(){
  $('ds-csv-date').value=today;
  $('ds-csv-preview').addEventListener('click',()=>void previewDsCsv());
  $('ds-csv-template').addEventListener('click',downloadDsCsvTemplate);
- for(const id of ['ds-csv-date','ds-csv-team','ds-csv-mode','ds-csv-outcome','ds-csv-file','season'])$(id).addEventListener('change',resetDsCsv);
+ for(const id of ['ds-csv-date','ds-csv-team','ds-csv-mode','ds-csv-outcome','ds-csv-opponent','ds-csv-file','season'])$(id).addEventListener('change',resetDsCsv);
  $('ds-archive-refresh').addEventListener('click',()=>void loadDsArchive());
  for(const id of ['ds-archive-from','ds-archive-to','ds-archive-team','ds-archive-player'])$(id).addEventListener('input',renderDsArchive);
  $('ds-archive-reset').addEventListener('click',()=>{for(const id of ['ds-archive-from','ds-archive-to','ds-archive-team','ds-archive-player'])$(id).value='';renderDsArchive()});
