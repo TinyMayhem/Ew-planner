@@ -360,7 +360,27 @@ async function remove(n){
  if(mode()!=='roulette')suggest(false);
 }
 function edit(n){const a=savedFor(n);if(!a)return;set(n,'conductor',a.member_id);set(n,'vip',a.vip_member_id);editing.add(trainKey(n));render();}
+function renderQuickWeek(){
+ const nav=$('quick-week');if(!nav)return;
+ nav.replaceChildren();
+ const start=t.weekStart(date()),end=t.shift(start,6);
+ const selectDate=d=>{if(busy||loading||d<t.EFFECTIVE_DATE)return;$('date').value=d;void $('date').onchange();};
+ const controls=el('div','','dt-week-controls');
+ const prev=el('button','Previous week'),next=el('button','Next week');
+ for(const button of [prev,next]){button.type='button';button.disabled=busy||loading;}
+ prev.disabled=prev.disabled||t.shift(start,-7)<t.EFFECTIVE_DATE;
+ prev.onclick=()=>selectDate(t.shift(start,-7));next.onclick=()=>selectDate(t.shift(start,7));
+ controls.append(prev,el('strong',start+' to '+end),next);nav.append(controls);
+ const days=el('div','','dt-week-days');
+ for(let i=0;i<7;i++){
+  const d=t.shift(start,i),button=el('button',['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][i]+' '+d.slice(5),'dt-week-day');
+  button.type='button';button.disabled=busy||loading||d<t.EFFECTIVE_DATE;
+  button.setAttribute('aria-pressed',String(d===date()));button.onclick=()=>selectDate(d);days.append(button);
+ }
+ nav.append(days);
+}
 function render(){
+ renderQuickWeek();
  const box=$('trains');box.replaceChildren();const count=[1,2].filter(n=>savedFor(n)).length;
  $('summary').textContent=(t.LABELS[mode()]||'')+' · '+count+' / 2 trains saved'+(live()?'':' (sandbox)');
  $('roulette').hidden=mode()!=='roulette';$('recommend').disabled=loading||busy||mode()==='roulette'||connected&&!context||mode()==='save'&&(!contestRanking().length||unresolvedTies());$('date').disabled=busy;$('mode').disabled=busy||loading;$('rotation').disabled=busy||loading||connected&&!context;$('alternative').disabled=mode()!=='manual';
