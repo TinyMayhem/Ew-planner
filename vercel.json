@@ -85,6 +85,10 @@
     {
       "source": "/r4-duel-backup",
       "destination": "/api/r4-stats?duel_backup=1"
+    },
+    {
+      "source": "/goldvein",
+      "destination": "/api/goldvein"
     }
   ],
   "crons": [
