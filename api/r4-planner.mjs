@@ -49,8 +49,9 @@ const plannerFor=(alliance,role)=>{
    ['📦','Archived Members','/r4-nicknames#archived-members'],
    ['📋','Poll & Participation Tracker','/r4-polls']
   ];
-  const seasonTools=[['🗺','Hive & Territory Planner','/r4-hive'],['⚔','Alliance Duel','/r4-planner?duel=1']];
-  const menu=isVon?'<nav class="r4-shortcuts" aria-label="VON tools">'+shortcut('⚔','Alliance Duel','/r4-planner?duel=1')+'</nav>':
+  const goldveinTool=['🗺','Goldvein Defender Planner','/goldvein'];
+  const seasonTools=[['🗺','Hive & Territory Planner','/r4-hive'],['⚔','Alliance Duel','/r4-planner?duel=1'],goldveinTool];
+  const menu=isVon?'<nav class="r4-shortcuts" aria-label="VON tools"><p class="r4-shortcuts-label">SEASON 6 TOOLS</p>'+shortcut('⚔','Alliance Duel','/r4-planner?duel=1')+shortcut(...goldveinTool)+'</nav>':
    '<nav class="r4-shortcuts" aria-label="R4 tools"><p class="r4-shortcuts-label">MEMBER OPERATIONS</p>'+
    memberTools.map(row=>shortcut(...row)).join('')+
    '<p class="r4-shortcuts-label">SEASON 6 TOOLS</p>'+
