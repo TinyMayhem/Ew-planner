@@ -340,11 +340,13 @@ function rankingInput(){
 }
 function advice(){return t.recommendDay({...rankingInput(),existing:history.filter(a=>a.train_date===date()&&a.train_no)});}
 function renderBackups(n,role){
- const panel=el('div','','dt-seat-backups');
+ const panel=el('details','','dt-seat-backups');
  const input=rankingInput(),slots=[1,2].map(train_no=>({train_no,member_id:selected(train_no,'conductor'),vip_member_id:selected(train_no,'vip'),saved:!!savedFor(train_no)&&!editing.has(trainKey(train_no))}));
  const ids=t.backupCandidates({...input,slots,trainNo:n,role,limit:3});
- panel.append(el('small','Eligible backups (in priority order)','dt-backup-heading'));
- if(!ids.length){panel.append(el('small','No additional eligible ranked candidates.','muted'));return panel;}
+ if(!ids.length)return el('small','No eligible backups','dt-backup-empty muted');
+ const summary=el('summary',ids.length+' eligible backup'+(ids.length===1?'':'s'),'dt-backup-heading');
+ panel.append(summary);
+ const list=el('div','','dt-backup-list');panel.append(list);
  const ctx=input.mode==='never'?lastTrainContext():null;
  const scoreRows=input.mode==='ds'?(n===1?input.teamA:input.teamB):['vs','donations'].includes(input.mode)?input.ranking:[];
  const scoreMap=new Map();for(const r of scoreRows){const id=r.member_id??r.id,p=Number(r.points);if(Number.isFinite(p)&&(!scoreMap.has(id)||p>scoreMap.get(id)))scoreMap.set(id,p);}
@@ -352,8 +354,8 @@ function renderBackups(n,role){
  for(const [i,id] of ids.entries()){
   const button=el('button','','dt-backup-choice');button.type='button';button.disabled=busy||loading;button.title='Select '+name(id)+' as '+role+' for Train '+n+' (not saved)';
   button.append(el('span',(i+1)+'. '+name(id)),el('small',scoreText(id)));
-  button.onclick=()=>{if(busy||loading||eligibility(n,role,id).length)return;set(n,role,id);status('Backup selected for Train '+n+'. Review and save when ready.');render();};
-  panel.append(button);
+  button.onclick=()=>{if(busy||loading||eligibility(n,role,id).length)return;set(n,role,id);panel.open=false;status('Backup selected for Train '+n+'. Review and save when ready.');render();};
+  list.append(button);
  }
  return panel;
 }

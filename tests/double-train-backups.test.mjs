@@ -24,3 +24,16 @@ test('backup ranking for donations respects independent role cooldowns',()=>{
  assert.ok(!t.backupCandidates(input).includes('c'));
  assert.ok(t.backupCandidates(input).includes('d'));
 });
+
+// Keep the mobile backup list closed by default, and close it on selection.
+test('backup UI uses a native collapsed disclosure and responsive train cards',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const js=await readFile(new URL('../assets/double-train-desk.js',import.meta.url),'utf8');
+ const css=await readFile(new URL('../assets/double-train-desk.css',import.meta.url),'utf8');
+ const render=js.slice(js.indexOf('function renderBackups('),js.indexOf('function suggest('));
+ assert.ok(render.includes("el('details','','dt-seat-backups')"));
+ assert.ok(render.includes("el('summary',ids.length+"));
+ assert.ok(render.includes('panel.open=false;'));
+ assert.ok(!render.includes('panel.open=true'));
+ assert.ok(css.includes('#double-train-desk #trains,#double-train-desk #double-trains{grid-template-columns:minmax(0,1fr)}'));
+});
