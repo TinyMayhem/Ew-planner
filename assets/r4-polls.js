@@ -144,6 +144,14 @@ function drawAttendanceSummary(){
  $('poll-actual-note').textContent=!hasEvidence?'No attendance records saved yet. Record actual attendance after the event to populate this summary.':'Based on saved attendance records only. Profession is from the latest synced roster, not necessarily the event date.';
  for(const [key,value] of Object.entries({total:total.total,no:total.no,engineers:totals.engineer.total,warleaders:totals.war_leader.total}))$('poll-actual-'+key).textContent=hasEvidence?value:'—';
  $('poll-actual-breakdown').hidden=!hasEvidence;
+ const distribution=$('poll-actual-distribution');distribution.hidden=!total.total;
+ const segments=$('poll-actual-distribution-bar');segments.replaceChildren();
+ const labels=$('poll-actual-distribution-labels');labels.replaceChildren();
+ for(const [key,label] of [['engineer','Engineers'],['war_leader','War Leaders'],['unknown','Unknown']]){
+  const count=totals[key].total;if(!count)continue;
+  const pct=100*count/total.total,segment=node('span',null,'poll-actual-segment '+key);segment.style.width=pct+'%';segments.append(segment);
+  labels.append(node('span',label+' · '+Math.round(pct)+'%','stat-muted'));
+ }
  const body=$('poll-actual-rows');body.replaceChildren();
  for(const [key,label] of [['engineer','Engineers'],['war_leader','War Leaders'],['unknown','Unknown'],['total','Total']]){
   const row=node('tr'),th=node('th',label);th.scope='row';row.append(th);
