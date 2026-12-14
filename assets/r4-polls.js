@@ -2,13 +2,13 @@ import {activeMembers,activeAliases} from './r4-active-members.mjs';
 import {matchRoster} from './r4-ocr-parser.mjs';
 import {parsePollOcrText,parsePollCsv,resolvePollOcrName,rankPollMemberMatches} from './r4-poll-parser.mjs';
 import {languagesForOcr} from './r4-ocr-languages.mjs';
-import {professionTotals,reviewAttendance} from './r4-poll-attendance.mjs';
+import {professionTotals,reviewAttendance,attendanceNames} from './r4-poll-attendance.mjs';
 
 const $=id=>document.getElementById(id), node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined&&value!==null)e.textContent=String(value);if(cls)e.className=cls;return e};
 const types={svs:'SVS',trade_post:'Trade Post',wednesday_war:'Wednesday War',saturday_war:'Saturday War'};
 const today=()=>{const f=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Noronha',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const p=Object.fromEntries(f.map(x=>[x.type,x.value]));return p.year+'-'+p.month+'-'+p.day};
 const tidy=s=>String(s||'').normalize('NFKD').replace(/\p{M}/gu,'').toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
-const store={events:[],members:[],aliases:[],current:null,preview:[],imageUrls:[],report:null,busy:false};
+const store={events:[],members:[],aliases:[],current:null,preview:[],imageUrls:[],report:null,busy:false,attendanceMatches:new Map()};
 const msg=(s,error=false)=>{$('poll-notice').textContent=s;$('poll-notice').classList.toggle('error',error)};
 async function api(url,body){
  const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
@@ -54,7 +54,7 @@ async function openPoll(id){
  await reload();
  const data=await api('/api/r4-polls?poll='+encodeURIComponent(id));
  store.current=data;$('poll-select').value=id;$('poll-workspace').hidden=false;
- clearPreview();$('poll-attendance-names').value='';drawPoll();
+ clearPreview();store.attendanceMatches.clear();$('poll-attendance-names').value='';drawPoll();
 }
 async function change(operation,payload){
  if(store.busy||!store.current)throw Error('Choose a poll first');
@@ -137,23 +137,62 @@ function drawProfessions(){
  }
  const yes=totals.total.yes;$('poll-profession-note').textContent=yes?totals.engineer.yes+' of '+yes+' Yes votes are Engineers ('+Math.round(100*totals.engineer.yes/yes)+'%). Current professions from latest synced roster; unknowns included in totals.':'No Yes votes yet. Current professions from latest synced roster.';
 }
+function attendanceMatchRow(name,memberId=''){
+ const details=node('details',null,'attendance-match'+(memberId?' resolved':''));
+ const summary=node('summary');
+ summary.append(node('span',memberId?name+' → '+nameOf(memberId):'Unmatched or ambiguous: '+name),node('small',memberId?'Matched · change':'Tap to match'));
+ details.append(summary);
+ const body=node('div',null,'attendance-match-body');
+ const ranked=rankPollMemberMatches(name,selectableMembers(),selectableAliases());
+ const searchLabel=node('label','Search member or nickname');
+ const search=node('input');search.type='search';search.placeholder='Search active members';searchLabel.append(search);
+ const selectLabel=node('label','Confirm member (closest matches first)');
+ const select=node('select');selectLabel.append(select);
+ const fill=()=>{
+  const q=tidy(search.value),allowed=q?new Set(matchedMembers(search.value).map(m=>m.id)):null;
+  const filtered=ranked.filter(m=>!allowed||allowed.has(m.id));
+  select.replaceChildren(new Option('Choose member…',''));
+  for(const m of filtered)select.append(new Option(m.name,m.id));
+  if(filtered.some(m=>m.id===memberId))select.value=memberId;
+  confirmButton.disabled=!select.value||store.busy;
+ };
+ const hint=node('small',ranked[0]?.score>=.5?'Closest match: '+ranked[0].name+' (verify before confirming)':'Choose the correct active member.','stat-muted');
+ const confirmButton=node('button','Confirm match','stat-button primary');confirmButton.type='button';
+ confirmButton.onclick=()=>{if(store.busy||!selectableMembers().some(m=>m.id===select.value))return;store.attendanceMatches.set(name,select.value);drawAttendance()};
+ select.onchange=()=>{confirmButton.disabled=!select.value||store.busy};search.oninput=fill;
+ const actions=node('div',null,'poll-actions');actions.append(confirmButton);
+ if(memberId){const undo=node('button','Clear match','stat-button');undo.type='button';undo.disabled=store.busy;undo.onclick=()=>{if(store.busy)return;store.attendanceMatches.delete(name);drawAttendance()};actions.append(undo)}
+ body.append(hint,searchLabel,selectLabel,actions);details.append(body);fill();return details;
+}
 function drawAttendance(){
+ if(!store.current)return [];
  const p=store.current.poll,existing=store.current.attendance||[],present=existing.filter(r=>r.status==='attended');
  $('poll-attendance-count').textContent=present.length+' confirmed attended · '+p.event_date;
  listNames('poll-attendance-saved',present.map(r=>nameOf(r.member_id)+' · '+professionOf(r.member_id)).sort((a,b)=>a.localeCompare(b)));
- const text=$('poll-attendance-names').value,preview=reviewAttendance(text,store.members,store.aliases);
+ const text=$('poll-attendance-names').value,names=new Set(attendanceNames(text)),active=new Set(selectableMembers().map(m=>m.id));
+ // Keep confirmations when editing other names, but never reuse removed names or archived IDs.
+ for(const [name,id] of store.attendanceMatches)if(!names.has(name)||!active.has(id))store.attendanceMatches.delete(name);
+ const preview=reviewAttendance(text,store.members,store.aliases,store.attendanceMatches);
  const prior=new Map(existing.map(r=>[r.member_id,r.status]));
  const fresh=preview.matched.filter(id=>!prior.has(id)),already=preview.matched.filter(id=>prior.has(id));
  const out=$('poll-attendance-preview');out.replaceChildren();
  if(text.trim()){
   out.append(node('p',fresh.length+' new · '+already.length+' already recorded · '+preview.unmatched.length+' unmatched','stat-muted'));
-  for(const id of fresh)out.append(node('div',nameOf(id)+' · '+professionOf(id)));
-  for(const id of already)out.append(node('div',nameOf(id)+' · already recorded: '+prior.get(id)+' (unchanged)'));
-  for(const name of preview.unmatched)out.append(node('div','Unmatched or ambiguous: '+name,'poll-alert'));
+  // Put problems first; the long list of exact matches stays collapsed.
+  for(const name of preview.unmatched)out.append(attendanceMatchRow(name));
+  for(const [name,id] of store.attendanceMatches)out.append(attendanceMatchRow(name,id));
+  if(fresh.length||already.length){
+   const reviewed=node('details',null,'attendance-reviewed');
+   reviewed.append(node('summary','View '+preview.matched.length+' matched members'));
+   const rows=node('div',null,'attendance-reviewed-list');
+   for(const id of fresh)rows.append(node('div',nameOf(id)+' · '+professionOf(id)));
+   for(const id of already)rows.append(node('div',nameOf(id)+' · already recorded: '+prior.get(id)+' (unchanged)'));
+   reviewed.append(rows);out.append(reviewed);
+  }
  }
- const future=p.event_date>today();
- $('poll-attendance-save').disabled=future||!fresh.length||!!preview.unmatched.length||store.busy;
- $('poll-attendance-date-note').textContent=future?'Attendance opens on the event date (ST).':'Only pasted, matched names will be marked attended. Existing evidence is preserved; edit corrections in Member Performance.';
+ const future=p.event_date>today(),tooMany=fresh.length>250;
+ $('poll-attendance-save').disabled=future||!fresh.length||!!preview.unmatched.length||store.busy||tooMany;
+ $('poll-attendance-date-note').textContent=future?'Attendance opens on the event date (ST).':tooMany?'Limit each save to 250 new members.':'Tap unmatched names to confirm the correct member. Existing attendance is preserved; poll votes are unchanged.';
  return fresh;
 }
 async function saveAttendance(){
