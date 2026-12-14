@@ -1,6 +1,6 @@
 // Shared R4 navigation. Only mounted in the private R4 page shells.
 const main=document.querySelector('main'),hive=document.getElementById('hive-app');
-if((main&&!main.querySelector('.r4-login'))||hive){
+if((main&&!main.hasAttribute('data-r4-no-jump')&&!main.querySelector('.r4-login'))||hive){
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
  const css=el('style');css.textContent=`
  .r4-jump{box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:9px 12px;margin:0 0 12px;border:1px solid #cfc09e;border-radius:12px;background:#fffaf0;color:#244c37;min-width:0;max-width:100%;font:inherit}

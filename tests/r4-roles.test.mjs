@@ -49,7 +49,7 @@ async function fixture(fn){
 }
 test('Both alliance R4 boards offer Roles alongside weeks',()=>fixture(async()=>{
  for(const alliance of ['utw','von']){
-  const response=await plannerGET(request(alliance,'/r4-planner'));
+  const response=await plannerGET(request(alliance,'/r4-planner?section=roles'));
   assert.equal(response.status,200);
   const html=await response.text();
   assert.match(html,/rolesOption\.value='roles'/);

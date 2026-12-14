@@ -1078,7 +1078,9 @@ function wire(){
  });
  $('exception-save').addEventListener('click',()=>action(()=>post({action:'exception',member_id:$('exception-member').value,scope:$('exception-scope').value,starts_on:$('exception-start').value,ends_on:$('exception-end').value,reason:$('exception-reason').value}), 'Exception saved.'));
  initScreenshotWizard({getMembers:members,getAliases:selectionAliases,getSeason:()=>state.season,reload:load,submit:post,today:serverToday});
- if(new URLSearchParams(location.search).get('duel')==='1')showTab('duel');
+ const initialTab=new URLSearchParams(location.search).get('tab');
+ if(['overview','duel','members','thp','ds','trains','vsarchive','scanner','uploads'].includes(initialTab))showTab(initialTab);
+ else if(new URLSearchParams(location.search).get('duel')==='1')showTab('duel');
  else if(new URLSearchParams(location.search).get('trains')==='1')showTab('trains');
  load();
 }

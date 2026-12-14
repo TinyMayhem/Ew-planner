@@ -52,7 +52,7 @@ async function setup(fn){
  }
 }
 test('VON sees the duplicated checklist, not UTW task list or UTW stats',()=>setup(async()=>{
- const von=req('von','/r4-planner');
+ const von=req('von','/r4-planner?section=checklist');
  const page=await plannerGET(von);
  assert.equal(page.status,200);
  const html=await page.text();
@@ -70,13 +70,13 @@ test('VON sees the duplicated checklist, not UTW task list or UTW stats',()=>set
 test('UTW R4 does not get VON access; Tiny owner can switch both',()=>setup(async()=>{
  assert.equal((await plannerGET(req('r4','/r4-planner?alliance=von'))).status,403);
  assert.equal(await authorizedAccess(req('r4','/r4-planner')),true);
- const utwPage=await plannerGET(req('r4','/r4-planner'));
+ const utwPage=await plannerGET(req('r4','/r4-planner?section=checklist'));
  assert.equal(utwPage.status,200);
  assert.match(await utwPage.text(),/UTW readiness/);
  assert.equal((await plannerGET(req('admin','/r4-planner?alliance=von'))).status,200);
- const owner=await plannerGET(req('admin','/r4-planner?alliance=utw'));
+ const owner=await plannerGET(req('admin','/r4-planner?alliance=utw&section=checklist'));
  assert.equal(owner.status,200);
- assert.match(await owner.text(),/VON checklist/);
+ assert.match(await owner.text(),/alliance=von&section=checklist/);
  assert.equal(await authorizedAlliance(req('admin','/r4-planner'),'von'),true);
 }));
 test('VON and UTW share faction threads but isolate their other discussions and permissions',()=>setup(async(seen)=>{
