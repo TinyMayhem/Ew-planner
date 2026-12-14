@@ -33,6 +33,7 @@ function choose(id){
  $('nickname-existing-member').value='';
  $('nickname-collision').hidden=true;$('nickname-collision').replaceChildren();
  draw();
+ document.dispatchEvent(new CustomEvent('r4:focus',{detail:{focus:'nickname-edit'}}));
  document.querySelector('.nickname-editor')?.scrollIntoView({behavior:'smooth',block:'start'});
 }
 function draw(){
