@@ -2,7 +2,7 @@ import {activeMembers,activeAliases} from './r4-active-members.mjs';
 import {matchRoster} from './r4-ocr-parser.mjs';
 import {parsePollOcrText,parsePollCsv,resolvePollOcrName,rankPollMemberMatches} from './r4-poll-parser.mjs';
 import {languagesForOcr} from './r4-ocr-languages.mjs';
-import {professionTotals,reviewAttendance,attendanceNames} from './r4-poll-attendance.mjs';
+import {professionTotals,reviewAttendance,attendanceNames,actualAttendanceSummary} from './r4-poll-attendance.mjs';
 
 const $=id=>document.getElementById(id), node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined&&value!==null)e.textContent=String(value);if(cls)e.className=cls;return e};
 const types={svs:'SVS',trade_post:'Trade Post',wednesday_war:'Wednesday War',saturday_war:'Saturday War'};
@@ -90,7 +90,7 @@ function drawPoll(){
  $('poll-status').className='poll-status '+(amended?'amended':poll.status);
  for(const t of ['yes','no','maybe'])$('poll-count-'+t).textContent=buckets[t].length;
  $('poll-count-missing').textContent=missing.length;
- drawProfessions();drawAttendance();
+ drawProfessions();drawAttendanceSummary();drawAttendance();
  $('poll-review-yes').checked=!!poll.reviewed_yes;
  $('poll-review-no').checked=!!poll.reviewed_no;
  $('poll-review-maybe').checked=!!poll.reviewed_maybe;
@@ -136,6 +136,38 @@ function drawProfessions(){
   body.append(row);
  }
  const yes=totals.total.yes;$('poll-profession-note').textContent=yes?totals.engineer.yes+' of '+yes+' Yes votes are Engineers ('+Math.round(100*totals.engineer.yes/yes)+'%). Current professions from latest synced roster; unknowns included in totals.':'No Yes votes yet. Current professions from latest synced roster.';
+}
+function drawAttendanceSummary(){
+ const {poll,votes,attendance=[]}=store.current;
+ const summary=actualAttendanceSummary(poll.roster,votes,store.members,attendance),{totals,groups}=summary;
+ const total=totals.total,hasEvidence=summary.evidenceCount>0;
+ $('poll-actual-note').textContent=!hasEvidence?'No attendance records saved yet. Record actual attendance after the event to populate this summary.':'Based on saved attendance records only. Profession is from the latest synced roster, not necessarily the event date.';
+ for(const [key,value] of Object.entries({total:total.total,no:total.no,engineers:totals.engineer.total,warleaders:totals.war_leader.total}))$('poll-actual-'+key).textContent=hasEvidence?value:'—';
+ $('poll-actual-breakdown').hidden=!hasEvidence;
+ const distribution=$('poll-actual-distribution');distribution.hidden=!total.total;
+ const segments=$('poll-actual-distribution-bar');segments.replaceChildren();
+ const labels=$('poll-actual-distribution-labels');labels.replaceChildren();
+ for(const [key,label] of [['engineer','Engineers'],['war_leader','War Leaders'],['unknown','Unknown']]){
+  const count=totals[key].total;if(!count)continue;
+  const pct=100*count/total.total,segment=node('span',null,'poll-actual-segment '+key);segment.style.width=pct+'%';segments.append(segment);
+  labels.append(node('span',label+' · '+Math.round(pct)+'%','stat-muted'));
+ }
+ const body=$('poll-actual-rows');body.replaceChildren();
+ for(const [key,label] of [['engineer','Engineers'],['war_leader','War Leaders'],['unknown','Unknown'],['total','Total']]){
+  const row=node('tr'),th=node('th',label);th.scope='row';row.append(th);
+  for(const k of ['yes','no','maybe','missing','outside','total'])row.append(node('td',totals[key][k]));
+  body.append(row);
+ }
+ const yes=summary.yesVoters;
+ $('poll-actual-followthrough').textContent=yes?total.yes+' of '+yes+' Yes voters have confirmed attendance ('+Math.round(100*total.yes/yes)+'%). '+summary.yesNotConfirmed.length+' Yes voters not yet confirmed (not automatically no-shows).':'No Yes votes recorded.';
+ const list=$('poll-actual-details');list.replaceChildren();
+ for(const [key,label,ids] of [['no','Said No but attended',groups.no],['maybe','Said Maybe and attended',groups.maybe],['missing','No reply but attended',groups.missing],['outside','Outside poll roster and attended',groups.outside],['yes','Said Yes and attended',groups.yes],['pending','Yes voters not yet confirmed',summary.yesNotConfirmed]]){
+  if(!ids.length)continue;
+  const details=node('details',null,'poll-actual-group');details.append(node('summary',label+' ('+ids.length+')'));
+  const rows=node('div',null,'poll-name-grid');
+  for(const id of [...ids].sort((a,b)=>nameOf(a).localeCompare(nameOf(b))))rows.append(node('div',nameOf(id)+' · '+professionOf(id)));
+  details.append(rows);list.append(details);
+ }
 }
 function attendanceMatchRow(name,memberId=''){
  const details=node('details',null,'attendance-match'+(memberId?' resolved':''));
@@ -480,6 +512,7 @@ function init(){
  };
  $('poll-attendance-names').oninput=drawAttendance;
  $('poll-attendance-save').onclick=saveAttendance;
+ $('poll-actual-open').onclick=()=>{document.dispatchEvent(new CustomEvent('r4:focus',{detail:{focus:'poll-attendance'}}));$('poll-attendance-section').scrollIntoView({block:'start',behavior:'smooth'})};
  $('poll-run-report').onclick=drawReport;
  $('poll-report-member').onchange=renderProfile;
  $('poll-report-search').oninput=()=>{
