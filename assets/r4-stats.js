@@ -1084,6 +1084,7 @@ function wire(){
  if(['overview','duel','members','thp','ds','trains','vsarchive','scanner','uploads'].includes(initialTab))showTab(initialTab);
  else if(new URLSearchParams(location.search).get('duel')==='1')showTab('duel');
  else if(new URLSearchParams(location.search).get('trains')==='1')showTab('trains');
+ else if(new URLSearchParams(location.search).get('thp')==='1')showTab('thp');
  load();
 }
 wire();
