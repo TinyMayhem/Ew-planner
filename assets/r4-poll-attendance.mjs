@@ -44,3 +44,21 @@ export function reviewAttendance(text,members,aliases,confirmed=new Map()){
  }
  return {matched,unmatched};
 }
+
+// Count only saved, explicitly attended evidence. Attendees outside the poll
+// roster still count, but are reported separately from eligible nonresponders.
+export function actualAttendanceSummary(roster,votes,members,attendance){
+ const eligible=new Set(roster.map(m=>m.id)),by=new Map(votes.filter(v=>eligible.has(v.member_id)).map(v=>[v.member_id,v.response]));
+ const prof=new Map(members.map(m=>[m.id,m.profession]));
+ const attended=[...new Set(attendance.filter(r=>r.status==='attended').map(r=>r.member_id))];
+ const groups=Object.fromEntries(['yes','no','maybe','missing','outside'].map(k=>[k,[]]));
+ const totals=Object.fromEntries(['engineer','war_leader','unknown','total'].map(k=>[k,{yes:0,no:0,maybe:0,missing:0,outside:0,total:0}]));
+ for(const id of attended){
+  const response=by.get(id),bucket=!eligible.has(id)?'outside':['yes','no','maybe'].includes(response)?response:'missing';
+  const p=prof.get(id),group=['engineer','war_leader'].includes(p)?p:'unknown';
+  groups[bucket].push(id);
+  for(const key of [group,'total']){totals[key][bucket]++;totals[key].total++}
+ }
+ const present=new Set(attended),yesVoters=[...by].filter(([,response])=>response==='yes').map(([id])=>id);
+ return {totals,groups,yesVoters:yesVoters.length,yesNotConfirmed:yesVoters.filter(id=>!present.has(id)),evidenceCount:new Set(attendance.map(r=>r.member_id)).size};
+}
