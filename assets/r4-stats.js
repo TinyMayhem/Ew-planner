@@ -172,7 +172,9 @@ function showTab(tab){
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  document.querySelectorAll('.stat-tab').forEach(p=>p.hidden=p.id!=='tab-'+tab);
  if(tab==='trains')document.dispatchEvent(new CustomEvent('utw-double-train-activate'));
+ document.dispatchEvent(new CustomEvent('r4:tab',{detail:{tab}}));
 }
+document.addEventListener('r4:select-tab',event=>{const tab=event.detail?.tab;if(document.getElementById('tab-'+tab))showTab(tab)});
 function renderMissingVs(){
  const root=$('vs-missing-daily');root.replaceChildren();
  const report=vsMissingDaily(state.data||{},state.week);
@@ -342,7 +344,7 @@ function renderDsArchive(){
     const csv=[['member_name','points','outcome','opponent'],...ranked.map(row=>[memberName(row.member_id),row.points,board.outcome||'',board.opponent||''])].map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');
     const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='utw-ds-team-'+key+'-'+date+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
    };
-   const edit=text('button','View / edit Team '+key.toUpperCase(),'stat-button');edit.type='button';edit.onclick=()=>{$('ds-date').value=date;$('ds-manual-team').value=key;void dsTeamBoards();$('ds-team-boards').scrollIntoView({block:'start',behavior:'smooth'})};
+   const edit=text('button','View / edit Team '+key.toUpperCase(),'stat-button');edit.type='button';edit.onclick=()=>{$('ds-date').value=date;$('ds-manual-team').value=key;void dsTeamBoards();document.dispatchEvent(new CustomEvent('r4:focus',{detail:{focus:'ds-scores'}}));$('ds-team-boards').scrollIntoView({block:'start',behavior:'smooth'})};
    detail.append(dsMatchEditor(board,state.season),download,edit);card.append(detail);
   }
   root.append(card);
@@ -829,7 +831,7 @@ function trainCalendar(){
   for(let d=0;d<7;d++){
    const date=trainAddDays(range.start,w*7+d),td=text('td',null,'train-cell'),current=schedule.get(date)||[];
    const dateBtn=text('button',date.slice(5),'train-date-button');dateBtn.type='button';dateBtn.title='Select '+date+' for train planning';
-   dateBtn.addEventListener('click',()=>{if(date>='2026-12-07'){document.dispatchEvent(new CustomEvent('utw-double-train-plan',{detail:{date}}));return;}$('historical-train-scheduler').open=true;$('train-date').value=date;const slot=current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d];$('train-slot').value=slot;$('train-source').value=inferTrainMode(slot,current[0]?.source);opt('train-member',true);opt('train-vip',true);candidates();eligibilityWarnings();$('train-date').scrollIntoView({block:'center'})});
+   dateBtn.addEventListener('click',()=>{if(date>='2026-12-07'){document.dispatchEvent(new CustomEvent('utw-double-train-plan',{detail:{date}}));return;}document.dispatchEvent(new CustomEvent('r4:focus',{detail:{focus:'train-legacy'}}));$('historical-train-scheduler').open=true;$('train-date').value=date;const slot=current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d];$('train-slot').value=slot;$('train-source').value=inferTrainMode(slot,current[0]?.source);opt('train-member',true);opt('train-vip',true);candidates();eligibilityWarnings();$('train-date').scrollIntoView({block:'center'})});
    const sundayVS=date>='2026-12-07'&&d===6;td.append(dateBtn,text('small',sundayVS?'VS Rankings':date>='2026-12-07'?(trainLabelForDate(state.trainStage,date)||trainLabel[d]):(current[0]?.slot||trainLabelForDate(state.trainStage,date)||trainLabel[d]),'train-type'));
    for(const award of (date>='2026-12-07'?[1,2].map(n=>current.find(a=>displayTrainNumber(a)===n)||{pendingTrainNo:n}):current)){
     if(award.pendingTrainNo){td.append(text('small',displayTrainSlot({train_no:award.pendingTrainNo})+' · Pending Assignment','train-unassigned'));continue;}
