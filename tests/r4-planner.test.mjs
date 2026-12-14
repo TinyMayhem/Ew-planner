@@ -51,7 +51,13 @@ test('Season 6 R4 page and discussions require authentication',async()=>{
     const authed=new Request(base,{headers:{Cookie:cookie}});
     assert.equal(authorized(authed),true);
     const unlocked=await getPlanner(authed);
-    const page=await unlocked.text();
+    const home=await unlocked.text();
+    assert.match(home,/Command Centre tools/);
+    assert.match(home,/section=checklist/);
+    assert.doesNotMatch(home,/id="week-select"/);
+    const checklist=await getPlanner(new Request(base+'?section=checklist',{headers:{Cookie:cookie}}));
+    assert.equal(checklist.status,200);
+    const page=await checklist.text();
     assert.match(page,/Faction diplomacy/);
     assert.match(page,/Week 7/);
     assert.match(page,/48 hours/);
