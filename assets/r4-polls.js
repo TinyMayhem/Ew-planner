@@ -2,6 +2,7 @@ import {activeMembers,activeAliases} from './r4-active-members.mjs';
 import {matchRoster} from './r4-ocr-parser.mjs';
 import {parsePollOcrText,parsePollCsv,resolvePollOcrName,rankPollMemberMatches} from './r4-poll-parser.mjs';
 import {languagesForOcr} from './r4-ocr-languages.mjs';
+import {professionTotals,reviewAttendance} from './r4-poll-attendance.mjs';
 
 const $=id=>document.getElementById(id), node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined&&value!==null)e.textContent=String(value);if(cls)e.className=cls;return e};
 const types={svs:'SVS',trade_post:'Trade Post',wednesday_war:'Wednesday War',saturday_war:'Saturday War'};
@@ -20,6 +21,8 @@ const fetchEvents=()=>api('/api/r4-polls');
 const post=body=>api('/api/r4-polls',body);
 const byId=id=>store.members.find(m=>m.id===id),nameOf=id=>byId(id)?.display_name||store.current?.poll.roster.find(m=>m.id===id)?.name||'Former member';
 const selectableMembers=()=>activeMembers(store.members);
+const professionLabels={engineer:'Engineer',war_leader:'War Leader',unknown:'Unknown'};
+const professionOf=id=>professionLabels[byId(id)?.profession]||'Unknown';
 const selectableAliases=()=>activeAliases(store.members,store.aliases);
 const selectablePollRoster=()=>{const ids=new Set(selectableMembers().map(m=>m.id));return (store.current?.poll.roster||[]).filter(m=>ids.has(m.id))};
 function matchedMembers(query,eligible=false){
@@ -51,7 +54,7 @@ async function openPoll(id){
  await reload();
  const data=await api('/api/r4-polls?poll='+encodeURIComponent(id));
  store.current=data;$('poll-select').value=id;$('poll-workspace').hidden=false;
- clearPreview();drawPoll();
+ clearPreview();$('poll-attendance-names').value='';drawPoll();
 }
 async function change(operation,payload){
  if(store.busy||!store.current)throw Error('Choose a poll first');
@@ -87,6 +90,7 @@ function drawPoll(){
  $('poll-status').className='poll-status '+(amended?'amended':poll.status);
  for(const t of ['yes','no','maybe'])$('poll-count-'+t).textContent=buckets[t].length;
  $('poll-count-missing').textContent=missing.length;
+ drawProfessions();drawAttendance();
  $('poll-review-yes').checked=!!poll.reviewed_yes;
  $('poll-review-no').checked=!!poll.reviewed_no;
  $('poll-review-maybe').checked=!!poll.reviewed_maybe;
@@ -99,7 +103,7 @@ function drawPoll(){
   const root=$('poll-votes-'+category);root.replaceChildren();
   for(const p of buckets[category].sort((a,b)=>a.name.localeCompare(b.name))){
    const row=node('div',null,'poll-vote-row');
-   row.append(node('strong',p.name),node('small',p.source+(p.updated_by?' · '+p.updated_by:'')));
+   row.append(node('strong',p.name),node('small',professionOf(p.member_id)+' · '+p.source+(p.updated_by?' · '+p.updated_by:'')));
    const remove=node('button','Remove erroneous vote','stat-button');remove.type='button';remove.className='poll-remove-vote';
    remove.onclick=()=>{
     if(!confirm('Remove the '+category+' response for '+p.name+'? The old vote remains in R4 edit history.'))return;
@@ -122,6 +126,43 @@ function drawPoll(){
  fillMemberSelect('poll-manual-member',$('poll-manual-search').value,true);
  fillMemberSelect('poll-roster-member',$('poll-roster-search').value,false);
  $('poll-finalize').disabled=!(poll.reviewed_yes&&poll.reviewed_no&&poll.reviewed_maybe&&poll.roster.length)||poll.status==='finalized';
+}
+function drawProfessions(){
+ const {poll,votes}=store.current,totals=professionTotals(poll.roster,votes,store.members),body=$('poll-profession-rows');
+ body.replaceChildren();
+ for(const [key,label] of [['engineer','Engineers'],['war_leader','War Leaders'],['unknown','Unknown'],['total','Total']]){
+  const row=node('tr');row.append(node('th',label));
+  for(const k of ['yes','no','maybe','missing','total'])row.append(node('td',totals[key][k]));
+  body.append(row);
+ }
+ const yes=totals.total.yes;$('poll-profession-note').textContent=yes?totals.engineer.yes+' of '+yes+' Yes votes are Engineers ('+Math.round(100*totals.engineer.yes/yes)+'%). Current professions from latest synced roster; unknowns included in totals.':'No Yes votes yet. Current professions from latest synced roster.';
+}
+function drawAttendance(){
+ const p=store.current.poll,existing=store.current.attendance||[],present=existing.filter(r=>r.status==='attended');
+ $('poll-attendance-count').textContent=present.length+' confirmed attended · '+p.event_date;
+ listNames('poll-attendance-saved',present.map(r=>nameOf(r.member_id)+' · '+professionOf(r.member_id)).sort((a,b)=>a.localeCompare(b)));
+ const text=$('poll-attendance-names').value,preview=reviewAttendance(text,store.members,store.aliases);
+ const prior=new Map(existing.map(r=>[r.member_id,r.status]));
+ const fresh=preview.matched.filter(id=>!prior.has(id)),already=preview.matched.filter(id=>prior.has(id));
+ const out=$('poll-attendance-preview');out.replaceChildren();
+ if(text.trim()){
+  out.append(node('p',fresh.length+' new · '+already.length+' already recorded · '+preview.unmatched.length+' unmatched','stat-muted'));
+  for(const id of fresh)out.append(node('div',nameOf(id)+' · '+professionOf(id)));
+  for(const id of already)out.append(node('div',nameOf(id)+' · already recorded: '+prior.get(id)+' (unchanged)'));
+  for(const name of preview.unmatched)out.append(node('div','Unmatched or ambiguous: '+name,'poll-alert'));
+ }
+ const future=p.event_date>today();
+ $('poll-attendance-save').disabled=future||!fresh.length||!!preview.unmatched.length||store.busy;
+ $('poll-attendance-date-note').textContent=future?'Attendance opens on the event date (ST).':'Only pasted, matched names will be marked attended. Existing evidence is preserved; edit corrections in Member Performance.';
+ return fresh;
+}
+async function saveAttendance(){
+ const ids=drawAttendance();if(!ids.length||$('poll-attendance-save').disabled)return;
+ if(!confirm('Record '+ids.length+' members as actually attended this event? Poll votes will not change.'))return;
+ const p=store.current.poll;store.busy=true;$('poll-attendance-save').disabled=true;
+ try{const result=await post({action:'attendance',poll_id:p.id,member_ids:ids});await openPoll(p.id);msg(result.saved+' attendance records added; '+result.skipped+' already recorded. Poll votes unchanged.');$('poll-attendance-result').textContent=result.saved+' attendance records added; '+result.skipped+' already recorded.'}
+ catch(e){msg(e.message,true);$('poll-attendance-result').textContent=e.message}
+ finally{store.busy=false;drawAttendance()}
 }
 function clearPreview(){
  for(const url of store.imageUrls)URL.revokeObjectURL(url);
@@ -398,6 +439,8 @@ function init(){
   if(!confirm((mode==='add'?'Include ':'Exclude ')+nameOf(id)+' for this poll? This changes the eligible nonresponse roster, not historical VS data.'))return;
   await safeChange('eligibility',{mode,member_id:id},'Poll roster updated.');
  };
+ $('poll-attendance-names').oninput=drawAttendance;
+ $('poll-attendance-save').onclick=saveAttendance;
  $('poll-run-report').onclick=drawReport;
  $('poll-report-member').onchange=renderProfile;
  $('poll-report-search').oninput=()=>{

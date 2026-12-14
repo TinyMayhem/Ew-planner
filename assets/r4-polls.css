@@ -5,3 +5,5 @@
 @media(max-width:700px){.poll-report-embedded{grid-template-columns:1fr}.poll-thumbnails img{height:170px}}
 
 .poll-remove-vote{font-size:11px!important;padding:5px 8px!important;margin-top:5px!important;border-color:#cba99b!important;color:#9a503c!important;min-height:28px!important}
+
+.poll-table-scroll{overflow-x:auto}.poll-profession-table{width:100%;border-collapse:collapse;font-size:14px;color:#25563c}.poll-profession-table th,.poll-profession-table td{padding:9px 8px;text-align:right;border-bottom:1px solid #d9e3d5;white-space:nowrap}.poll-profession-table th:first-child{text-align:left}.poll-profession-table tbody tr:last-child{font-weight:800;background:#ecf4e7}#poll-attendance-names{display:block;width:100%;box-sizing:border-box;resize:vertical;margin:8px 0;padding:12px;border:1px solid #c3b593;border-radius:9px;background:#fffdf7;color:#1e3b2b;font:inherit}.poll-attendance-preview{display:grid;gap:5px;max-height:300px;overflow:auto}.poll-attendance-preview:empty{display:none}#poll-attendance-saved{margin-top:12px}
