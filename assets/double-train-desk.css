@@ -55,3 +55,19 @@
 #full-train-calendar>summary{cursor:pointer;font-size:17px;font-weight:650;color:#315941}
 #full-train-calendar[open]>summary{margin-bottom:14px}
 @media(max-width:650px){#double-train-desk[data-embedded] .dt-week-days{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+
+/* Backup information is on demand; the collapsed layout stays compact. */
+#double-train-desk .dt-seat-backups{margin:3px 0 9px;min-width:0}
+#double-train-desk .dt-seat-backups>summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:4px 2px;color:var(--dt-muted,var(--muted,inherit));font-size:12px;font-weight:550;line-height:1.35;touch-action:manipulation}
+#double-train-desk .dt-seat-backups>summary::-webkit-details-marker{display:none}
+#double-train-desk .dt-seat-backups>summary::after{content:'';width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 5px 3px 0;flex:none}
+#double-train-desk .dt-seat-backups[open]>summary::after{transform:rotate(225deg);margin-bottom:0}
+#double-train-desk .dt-seat-backups>summary:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:4px}
+#double-train-desk .dt-backup-list{display:grid;gap:4px;margin:2px 0 5px;padding-left:8px;border-left:2px solid var(--dt-line,#426752)}
+#double-train-desk .dt-seat-backups .dt-backup-choice{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:40px;padding:6px 8px;margin:0;font-size:12px;font-weight:500;text-align:left;background:transparent;border:1px solid var(--dt-line,#426752);border-radius:6px}
+#double-train-desk .dt-backup-choice span{overflow-wrap:anywhere;min-width:0}
+#double-train-desk .dt-backup-choice small{max-width:48%;text-align:right;overflow-wrap:anywhere;opacity:.8;font-size:11px}
+#double-train-desk .dt-backup-choice:hover:not(:disabled){background:var(--dt-line,#426752)}
+#double-train-desk .dt-backup-empty{display:block;font-size:12px;margin:6px 0 10px}
+@media(max-width:650px){#double-train-desk #trains,#double-train-desk #double-trains{grid-template-columns:minmax(0,1fr)}#double-train-desk .dt-seat-backups>summary{min-height:44px}#double-train-desk .dt-seat-backups .dt-backup-choice{min-height:44px}}

@@ -132,6 +132,32 @@ function rotationOrder({date,history,role,order,activeIds,trainNo=1}){
  }
  return candidates.sort((a,b)=>(counts.get(a)||0)-(counts.get(b)||0)||(last.get(a)||'').localeCompare(last.get(b)||'')||order.indexOf(a)-order.indexOf(b));
 }
+// Both primary suggestions and backups use the same ranking and rotation gates.
+function rankedSeatIds({mode,slot,role,slots,date,history,members,exceptions=[],ranking=[],teamA=[],teamB=[],rotation=R4_ROSTER.map(x=>x.memberId),rosterIds=[],vsRecordCounts={},vipSkips=[],manualRanking=null}){
+ const key=role==='conductor'?'member_id':'vip_member_id';
+ const activeIds=new Set(members.filter(m=>activeMember(m,date,exceptions)).map(idKey));
+ const pool=rosterIds.length?members.filter(m=>rosterIds.includes(m.id)):members;
+ const ranked=mode==='never'?longestWait({members:pool,history,date,vsRecordCounts}):['manual','save'].includes(mode)?uniq(manualRanking??[]):rankRows(ranking);
+ const rotationHistory=[...history,...slots.filter(s=>!s.saved&&s.train_no<slot.train_no&&s[key]).map(s=>({train_date:date,source:'r4',train_no:s.train_no,[key]:s[key]}))];
+ let ids=mode==='ds'?rankRows(slot.train_no===1?teamA:teamB):mode==='r4'?rotationOrder({date,history:rotationHistory,role,order:rotation,activeIds,trainNo:slot.train_no}):ranked;
+ if(mode==='r4'&&role==='conductor'&&ids.length){
+  const count=id=>rotationHistory.filter(a=>a.source==='r4'&&dateOf(a)>=EFFECTIVE_DATE&&(dateOf(a)<date||dateOf(a)===date&&(slotOf(a)??1)<slot.train_no)&&conductorOf(a)===id).length;
+  const min=Math.min(...ids.map(count));ids=ids.filter(id=>count(id)===min);
+ }
+ if(role==='vip')ids=ids.filter(id=>!vipSkips.includes(id));
+ return ids;
+}
+function backupCandidates({date,mode=scheduleFor(date),members,history=[],exceptions=[],r4Ids=r4IdSet,slots=[],trainNo,role,limit=3,...rankingOptions}){
+ if(mode==='roulette'||!mode)return [];
+ const slot=slots.find(s=>s.train_no===trainNo)||{train_no:trainNo};
+ const reserved=slots.flatMap(s=>[s.member_id,s.vip_member_id]).filter(Boolean);
+ const key=role==='conductor'?'member_id':'vip_member_id';
+ const own=history.find(a=>dateOf(a)===date&&slotOf(a)===trainNo);
+ const otherHistory=own?history.filter(a=>a!==own):history;
+ const ids=rankedSeatIds({date,mode,members,history:otherHistory,exceptions,slot,role,slots,...rankingOptions});
+ return ids.filter(id=>id!==slot[key]&&!eligibility({id,role,date,mode,members,history:otherHistory,exceptions,r4Ids,reserved}).length).slice(0,limit);
+}
+
 // Suggestion only; no save. Saved slots are preserved. For ranked modes both
 // conductors are allocated first, VIPs restart at top of the original ranking.
 // DS draws exclusively from each team's independent individual-score list.
@@ -141,21 +167,12 @@ function recommendDay({date,mode=scheduleFor(date),members,history=[],exceptions
  const fixed=new Map(existing.map(a=>[slotOf(a),a]));
  const seen=new Set(existing.flatMap(a=>[conductorOf(a),vipOf(a)]).filter(Boolean));
  const skipped=[],slots=[1,2].map(n=>({train_no:n,team:mode==='ds'?(n===1?'A':'B'):null,member_id:conductorOf(fixed.get(n)??{}),vip_member_id:vipOf(fixed.get(n)??{}),saved:fixed.has(n)}));
- const activeIds=new Set(members.filter(m=>activeMember(m,date,exceptions)).map(idKey));
- const pool=rosterIds.length?members.filter(m=>rosterIds.includes(m.id)):members;
- const ranked=mode==='never'?longestWait({members:pool,history,date,vsRecordCounts}):['manual','save'].includes(mode)?uniq(manualRanking??[]):rankRows(ranking);
  const base={date,mode,members,history,exceptions,r4Ids};
  const pick=(slot,role)=>{
   const key=role==='conductor'?'member_id':'vip_member_id';if(slot[key])return;
   // Do not mutate an already saved pair, even if an imported old row is incomplete.
   if(slot.saved)return;
-  const rotationHistory=[...history,...slots.filter(s=>!s.saved&&s.train_no<slot.train_no&&s[key]).map(s=>({train_date:date,source:'r4',train_no:s.train_no,[key]:s[key]}))];
-  let ids=mode==='ds'?rankRows(slot.team==='A'?teamA:teamB):mode==='r4'?rotationOrder({date,history:rotationHistory,role,order:rotation,activeIds,trainNo:slot.train_no}):ranked;
-  if(mode==='r4'&&role==='conductor'&&ids.length){
-   const count=id=>rotationHistory.filter(a=>a.source==='r4'&&dateOf(a)>=EFFECTIVE_DATE&&(dateOf(a)<date||dateOf(a)===date&&(slotOf(a)??1)<slot.train_no)&&conductorOf(a)===id).length;
-   const min=Math.min(...ids.map(count));ids=ids.filter(id=>count(id)===min);
-  }
-  if(role==='vip')ids=ids.filter(id=>!vipSkips.includes(id));
+  const ids=rankedSeatIds({date,mode,members,history,exceptions,ranking,teamA,teamB,rotation,rosterIds,vsRecordCounts,vipSkips,manualRanking,slot,role,slots});
   for(const id of ids){const reasons=eligibility({...base,id,role,reserved:[...seen]});if(reasons.length){skipped.push({id,train_no:slot.train_no,role,reasons});continue;}
    slot[key]=id;seen.add(id);break;}
  };
@@ -206,7 +223,7 @@ function validateAssignment({assignment,mode=assignment.source,members,history,e
  return [...new Set(errors)];
 }
 
-return {EFFECTIVE_DATE,R4_ROSTER,SCHEDULE,LABELS,shift,day,weekStart,calendarStart,calendarEnd,serverToday,isValidDate,scheduleFor,sourceWeek,makeNameResolver,mergeHistory,categoryOf,eligibility,rankRows,longestWait,rotationOrder,recommendDay,roulettePool,ROULETTE_SEQUENCE,uniformIndex,drawWinner,recordDraw,publicTrainRows,calendarSlots,validateAssignment};})();
+return {EFFECTIVE_DATE,R4_ROSTER,SCHEDULE,LABELS,shift,day,weekStart,calendarStart,calendarEnd,serverToday,isValidDate,scheduleFor,sourceWeek,makeNameResolver,mergeHistory,categoryOf,eligibility,rankRows,longestWait,rotationOrder,recommendDay,backupCandidates,roulettePool,ROULETTE_SEQUENCE,uniformIndex,drawWinner,recordDraw,publicTrainRows,calendarSlots,validateAssignment};})();
 
 const desk=document.getElementById('double-train-desk');
 const embedded=desk.dataset.embedded==='1';
@@ -317,9 +334,30 @@ async function resolveSaveTies(manual=false){
  }catch(e){status(e.message)}finally{busy=false;render();}
 }
 
-function advice(){
+function rankingInput(){
  const team=k=>connected?(context?.dsTeamReports||[]).find(x=>x.team===k)?.rows||[]:rank.filter((_,i)=>i%2===(k==='a'?0:1));
- return t.recommendDay({date:date(),mode:mode(),members,history,existing:history.filter(a=>a.train_date===date()&&a.train_no),ranking:rank,teamA:team('a'),teamB:team('b'),manualRanking:mode()==='save'?contestRanking().map(r=>r.member_id):$('alternative').value.split(/[,\n]+/).map(resolve).filter(Boolean),...extra()});
+ return {date:date(),mode:mode(),members,history,ranking:rank,teamA:team('a'),teamB:team('b'),manualRanking:mode()==='save'?contestRanking().map(r=>r.member_id):$('alternative').value.split(/[,\n]+/).map(resolve).filter(Boolean),...extra()};
+}
+function advice(){return t.recommendDay({...rankingInput(),existing:history.filter(a=>a.train_date===date()&&a.train_no)});}
+function renderBackups(n,role){
+ const panel=el('details','','dt-seat-backups');
+ const input=rankingInput(),slots=[1,2].map(train_no=>({train_no,member_id:selected(train_no,'conductor'),vip_member_id:selected(train_no,'vip'),saved:!!savedFor(train_no)&&!editing.has(trainKey(train_no))}));
+ const ids=t.backupCandidates({...input,slots,trainNo:n,role,limit:3});
+ if(!ids.length)return el('small','No eligible backups','dt-backup-empty muted');
+ const summary=el('summary',ids.length+' eligible backup'+(ids.length===1?'':'s'),'dt-backup-heading');
+ panel.append(summary);
+ const list=el('div','','dt-backup-list');panel.append(list);
+ const ctx=input.mode==='never'?lastTrainContext():null;
+ const scoreRows=input.mode==='ds'?(n===1?input.teamA:input.teamB):['vs','donations'].includes(input.mode)?input.ranking:[];
+ const scoreMap=new Map();for(const r of scoreRows){const id=r.member_id??r.id,p=Number(r.points);if(Number.isFinite(p)&&(!scoreMap.has(id)||p>scoreMap.get(id)))scoreMap.set(id,p);}
+ const scoreText=id=>{if(scoreMap.has(id))return scoreMap.get(id).toLocaleString()+' pts';if(input.mode==='save'){const x=contestRanking().find(r=>r.member_id===id);return x?'Diff '+Number(x.distance).toLocaleString():'';}if(ctx)return lastTrainLabel(id,ctx);return '';};
+ for(const [i,id] of ids.entries()){
+  const button=el('button','','dt-backup-choice');button.type='button';button.disabled=busy||loading;button.title='Select '+name(id)+' as '+role+' for Train '+n+' (not saved)';
+  button.append(el('span',(i+1)+'. '+name(id)),el('small',scoreText(id)));
+  button.onclick=()=>{if(busy||loading||eligibility(n,role,id).length)return;set(n,role,id);panel.open=false;status('Backup selected for Train '+n+'. Review and save when ready.');render();};
+  list.append(button);
+ }
+ return panel;
 }
 function suggest(announce=true){
  if(loading||busy||mode()==='roulette'||connected&&!context)return;
@@ -394,6 +432,7 @@ function render(){
    const order=ctx?t.longestWait({members,history,date:date(),vsRecordCounts:extra().vsRecordCounts}).map(id=>members.find(m=>m.id===id)).filter(Boolean):members.slice().sort((a,b)=>a.display_name.localeCompare(b.display_name));
    for(const m of order)if(!eligibility(n,role,m.id).length||m.id===current)select.append(new Option(m.display_name+(ctx?' · '+lastTrainLabel(m.id,ctx):''),m.id));
    select.value=current||'';select.disabled=busy||loading||!!old&&!isEdit||connected&&!context;select.onchange=()=>{set(n,role,select.value);render();};label.append(select);card.append(label);
+   if(mode()!=='roulette'&&!loading&&(!connected||context)&&(!old||isEdit)&&current&&(mode()!=='save'||contestRanking().length&&!unresolvedTies()))card.append(renderBackups(n,role));
   }
   const c=thp.get(selected(n,'conductor')),v=thp.get(selected(n,'vip'));
   card.append(el('p',c&&v?'VIP role: '+(Number(c.thp)>Number(v.thp)?'Special Guest':Number(c.thp)<Number(v.thp)?'Guest Defender':'Equal THP')+' · latest recorded THP':'Guest role: latest THP unavailable for this pair','muted'));
@@ -488,7 +527,7 @@ function renderSkips(){
  const ranked=t.longestWait({members,history,date:date(),vsRecordCounts:options.vsRecordCounts});
  const ids=ranked.filter(id=>{if(!never)return eligible(id,'vip')||skipIds().includes(id);const m=members.find(m=>m.id===id);return m&&!m.archived_at&&!m.departed&&!leaderIds().has(id)&&(eligible(id,'vip')||eligible(id,'conductor')||skipIds().includes(id)||excludedFor(id));}).slice(0,35);
  for(const id of ids){
-  const label=el('label'),input=el('input');input.type='checkbox';input.checked=skipIds().includes(id);input.setAttribute('aria-label','Defer VIP for '+name(id));input.onchange=()=>{toggleSkip(id,input.checked);if(mode()==='roulette')updatePool();};
+  const label=el('label'),input=el('input');input.type='checkbox';input.checked=skipIds().includes(id);input.setAttribute('aria-label','Defer VIP for '+name(id));input.onchange=()=>{toggleSkip(id,input.checked);if(mode()==='roulette')updatePool();else render();};
   if(never){
    const row=el('article','','dt-candidate');
    const last=ctx.latest.get(id)||{};
@@ -524,7 +563,7 @@ async function spin(redraw=false){
  }catch(e){status(e.message)}finally{busy=false;for(const id of ['poolkind','drawseat','names'])$(id).disabled=false;render();}
 }
 $('date').onchange=async()=>{if(!t.isValidDate(date())||date()<t.EFFECTIVE_DATE){$('date').value=t.EFFECTIVE_DATE;}setupModes();status('');await loadContext();render();};
-$('mode').onchange=async()=>{chosenModes.set(date(),mode());for(const n of [1,2])if(!savedFor(n)&&!editing.has(trainKey(n))){set(n,'conductor',null);set(n,'vip',null);}status('');if(connected&&t.scheduleFor(date())==='vs')await loadContext();render();};$('save-roll').onclick=()=>resolveSaveTies(false);$('save-manual').onclick=()=>resolveSaveTies(true);$('recommend').onclick=()=>suggest();$('publicdate').onchange=renderPublic;$('poolkind').onchange=updatePool;$('drawseat').onchange=updatePool;$('names').oninput=updatePool;$('checks').onchange=updatePool;$('spin').onclick=()=>spin();$('redraw').onclick=()=>spin(true);
+$('mode').onchange=async()=>{chosenModes.set(date(),mode());for(const n of [1,2])if(!savedFor(n)&&!editing.has(trainKey(n))){set(n,'conductor',null);set(n,'vip',null);}status('');if(connected&&t.scheduleFor(date())==='vs')await loadContext();render();};$('save-roll').onclick=()=>resolveSaveTies(false);$('save-manual').onclick=()=>resolveSaveTies(true);$('recommend').onclick=()=>suggest();$('alternative').oninput=()=>{if(mode()==='manual')render();};$('publicdate').onchange=renderPublic;$('poolkind').onchange=updatePool;$('drawseat').onchange=updatePool;$('names').oninput=updatePool;$('checks').onchange=updatePool;$('spin').onclick=()=>spin();$('redraw').onclick=()=>spin(true);
 $('rotation').onclick=()=>{const box=$('rotation-list');box.replaceChildren();const ledger=[...history];for(let i=0;i<28;i++){const d=t.shift(date(),i);if(t.scheduleFor(d)!=='r4')continue;const a=t.recommendDay({date:d,mode:'r4',members,history:ledger,existing:ledger.filter(x=>x.train_date===d&&x.train_no),...extra()});for(const s of a.slots){box.append(el('p',d+' · '+displayTime(s.train_no)+': '+name(s.member_id)+' / '+name(s.vip_member_id)));if(!s.saved&&s.member_id&&s.vip_member_id)ledger.push({...s,train_date:d,source:'r4'});}}};
 const today=t.serverToday(),requested=query.get('date');$('date').value=requested&&t.isValidDate(requested)&&requested>=t.EFFECTIVE_DATE?requested:today<t.EFFECTIVE_DATE?t.EFFECTIVE_DATE:today;$('publicdate').value=today;setupModes();
 if(connected){members=[];history=[];rank=[];render();if(!embedded)await loadContext();}else{$('data-status').textContent='Sample data sandbox. Nothing saved here reaches the live Hub.';buildChecks();render();}
