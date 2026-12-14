@@ -29,13 +29,18 @@ export function professionTotals(roster,votes,members){
  }
  return result;
 }
-export function reviewAttendance(text,members,aliases){
- const index=nameIndex(members.filter(m=>!m.archived_at),aliases),seen=new Set(),matched=[],unmatched=[];
- for(const raw of String(text??'').split(/[\n\r,;\t]+/)){
-  const name=raw.trim();if(!name)continue;
-  const key=nameKey(name),ids=index.get(key);
-  if(!ids||ids.size!==1){if(!unmatched.includes(name))unmatched.push(name);continue}
-  const id=[...ids][0];if(seen.has(id))continue;seen.add(id);matched.push(id);
+export function attendanceNames(text){
+ return [...new Set(String(text??'').split(/[\n\r,;\t]+/).map(raw=>raw.trim()).filter(Boolean))];
+}
+// Manual matches are scoped to the current pasted names and never become aliases.
+export function reviewAttendance(text,members,aliases,confirmed=new Map()){
+ const active=members.filter(m=>!m.archived_at),activeIds=new Set(active.map(m=>m.id));
+ const index=nameIndex(active,aliases),seen=new Set(),matched=[],unmatched=[];
+ for(const name of attendanceNames(text)){
+  const ids=index.get(nameKey(name)),manual=confirmed.get(name);
+  const id=activeIds.has(manual)?manual:ids?.size===1?[...ids][0]:null;
+  if(!id){unmatched.push(name);continue}
+  if(seen.has(id))continue;seen.add(id);matched.push(id);
  }
  return {matched,unmatched};
 }
