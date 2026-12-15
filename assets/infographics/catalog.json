@@ -1,5 +1,57 @@
 [
   {
+    "path": "bundled:bounty-hunter-rotation-guide",
+    "title": "Bounty Hunter Rotation Guide",
+    "tags": [
+      "Bounty Hunter",
+      "Events",
+      "Milestones",
+      "Gorilla",
+      "Devi"
+    ],
+    "description": "Devi's guide to bullet generation, three-rotation planning, milestone targets and market priorities.",
+    "season": null,
+    "type": "webp",
+    "size": 304082,
+    "url": "/assets/infographics/general/bounty-hunter-rotation-guide.webp",
+    "uploadedAt": "2026-12-15T18:08:00Z"
+  },
+  {
+    "path": "bundled:monthly-crystal-plan",
+    "title": "Monthly Crystal Plan",
+    "tags": [
+      "Crystals",
+      "Total Mobilization",
+      "Redprints",
+      "Rewards",
+      "Devi",
+      "Tiny"
+    ],
+    "description": "Devi and Tiny's monthly crystal budgeting and event reward guide.",
+    "season": null,
+    "type": "webp",
+    "size": 406514,
+    "url": "/assets/infographics/general/monthly-crystal-plan.webp",
+    "uploadedAt": "2026-12-15T18:08:00Z"
+  },
+  {
+    "path": "bundled:t11-upgrades",
+    "title": "T11 Upgrades: Is 2★ a Good Stopping Point?",
+    "tags": [
+      "T11",
+      "Troops",
+      "Research",
+      "Upgrade Priorities",
+      "Tiny"
+    ],
+    "description": "Tiny's guide to T11 star upgrades, two-star abilities and balancing other upgrade priorities.",
+    "season": null,
+    "type": "webp",
+    "size": 222426,
+    "url": "/assets/infographics/general/t11-upgrades.webp",
+    "uploadedAt": "2026-12-15T18:08:00Z"
+  },
+  {
     "path": "bundled:morrison-ew-overview",
     "title": "Morrison EW Overview",
     "tags": [
