@@ -382,3 +382,15 @@
 .train-check-entry>.stat-muted{display:block;font-size:11px}
 @media(max-width:1060px){.train-check-inputs{grid-template-columns:repeat(2,minmax(0,1fr))}.train-check-inputs>.stat-button{justify-self:start}}
 @media(max-width:640px){.train-check-inputs,.train-check-results-grid,.train-check-compare-grid{grid-template-columns:1fr}.train-check-stats{grid-template-columns:1fr 1fr}.train-check-stat{padding:9px}.train-check-person{padding:12px}}
+
+/* DS CSV review: only unresolved names receive prominent correction controls. */
+.ds-csv-match-review{display:grid;gap:10px;margin:12px 0}
+.ds-csv-issue{border:1px solid #d28c80;background:#fff1ec;border-radius:10px;padding:12px;display:grid;gap:8px;color:#8e3930}
+.ds-csv-issue .stat-flag{width:fit-content;margin:0;font-weight:700}
+.ds-csv-issue label{display:grid;gap:6px;font-weight:600}
+.ds-csv-issue select{width:100%;background:#fff;color:#422d28;border:1px solid #cb9387;border-radius:8px;padding:9px;font:inherit}
+.ds-csv-matched{border:1px solid #d7c9aa;border-radius:10px;padding:10px}
+.ds-csv-matched summary{cursor:pointer;font-weight:600}
+.ds-csv-matched .stat-row{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+.ds-csv-matched .stat-row>div:first-child{flex:1;min-width:140px;display:grid;gap:2px}
+.ds-csv-matched .stat-button{font-size:12px;padding:5px 8px}

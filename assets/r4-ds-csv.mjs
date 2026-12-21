@@ -1,4 +1,5 @@
 import {parseCsv} from './r4-csv-utils.mjs';
+import {normalizeIgn,levenshtein} from './r4-ocr-parser.mjs';
 const norm=v=>String(v??'').trim().replace(/\s+/g,' ').normalize('NFKC').toLowerCase();
 export function parseDsCsvOutcome(raw){
  const {head,matrix}=parseCsv(raw);
@@ -45,10 +46,64 @@ export function parseDsCsv(raw){
   return {name,points};
  });
 }
+// Use the same active roster and saved nicknames as other R4 importers.
+// Preserve exact names first; only then fold common OCR/decorative differences.
+const compact=value=>normalizeIgn(value).normalize('NFKD').replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
+const visual=value=>value.replace(/[o0]/g,'0').replace(/[il1]/g,'1');
+const tokenKeys=value=>normalizeIgn(value).split(/[^\p{L}\p{N}]+/u).map(compact).filter(k=>k.length>=4);
+function rosterIndex(members,aliases){
+ const active=(members||[]).filter(m=>m&&!m.archived_at),byId=new Map(active.map(m=>[m.id,{id:m.id,name:m.display_name,labels:[m.display_name]}]));
+ for(const a of aliases||[]){const m=byId.get(a.member_id);if(m){if(a.alias)m.labels.push(a.alias);if(a.alias_key)m.labels.push(a.alias_key)}}
+ return [...byId.values()].map(m=>({...m,exact:new Set(m.labels.map(norm)),keys:[...new Set(m.labels.map(compact).filter(Boolean))],tokens:new Set(m.labels.flatMap(tokenKeys))}));
+}
+function rankKeys(name,index){
+ const key=compact(name),tokens=tokenKeys(name);
+ return index.map(m=>{
+  let score=0,distance=Infinity;
+  for(const k of m.keys){
+   if(!key)continue;
+   const d=levenshtein(key,k),similarity=1-d/Math.max(key.length,k.length);
+   if(similarity>score||(similarity===score&&d<distance)){score=similarity;distance=d}
+  }
+  // Token overlap is useful for ordering suggestions, never auto-confirmation.
+  const tokenMatch=tokens.some(t=>m.tokens.has(t));
+  return {id:m.id,name:m.name,score:Math.max(0,score),distance,tokenMatch};
+ }).sort((a,b)=>b.score-a.score||a.distance-b.distance||a.name.localeCompare(b.name));
+}
+export function rankDsCsvMatches(name,members,aliases){
+ return rankKeys(name,rosterIndex(members,aliases)).sort((a,b)=>Math.max(b.score,b.tokenMatch?0.75:0)-Math.max(a.score,a.tokenMatch?0.75:0)||b.score-a.score||a.name.localeCompare(b.name));
+}
 export function matchDsCsvRows(rows,members,aliases){
- const active=new Set(members.map(m=>m.id)),lookup=new Map();
- const add=(label,id)=>{if(!active.has(id))return;const k=norm(label);if(!lookup.has(k))lookup.set(k,new Set());lookup.get(k).add(id)};
- for(const m of members)add(m.display_name,m.id);
- for(const a of aliases){add(a.alias,a.member_id);add(a.alias_key,a.member_id)}
- return rows.map(row=>{const matches=lookup.get(norm(row.name));return {...row,memberId:matches?.size===1?[...matches][0]:null}});
+ const index=rosterIndex(members,aliases);
+ return rows.map(row=>{
+  const exact=index.filter(m=>m.exact.has(norm(row.name)));
+  if(exact.length===1)return {...row,memberId:exact[0].id,matchType:'exact'};
+  if(exact.length>1)return {...row,memberId:null,matchType:'ambiguous'};
+  const key=compact(row.name);
+  if(!key)return {...row,memberId:null,matchType:'unmatched'};
+  const folded=index.filter(m=>m.keys.includes(key));
+  if(folded.length===1)return {...row,memberId:folded[0].id,matchType:'normalized'};
+  if(folded.length>1)return {...row,memberId:null,matchType:'ambiguous'};
+  // Single visually confusable O/0 or I/l/1 on longer names. A second
+  // possible member disqualifies the match.
+  const looksSame=key.length>=7?index.filter(m=>m.keys.some(k=>k.length===key.length&&visual(k)===visual(key)&&levenshtein(k,key)===1)):[];
+  if(looksSame.length===1)return {...row,memberId:looksSame[0].id,matchType:'normalized'};
+  if(looksSame.length>1)return {...row,memberId:null,matchType:'ambiguous'};
+  const ranked=rankKeys(row.name,index),best=ranked[0],second=ranked[1];
+  if(key.length>=7&&best&&best.score>=0.9&&best.distance<=2&&(!second||best.score-second.score>=0.05))
+   return {...row,memberId:best.id,matchType:'high-confidence'};
+  return {...row,memberId:null,matchType:'unmatched'};
+ });
+}
+// Do not save duplicate identities, even if both names individually matched.
+export function dsCsvReviewState(rows){
+ const counts=new Map();
+ for(const row of rows)if(row.memberId)counts.set(row.memberId,(counts.get(row.memberId)||0)+1);
+ const matched=[],issues=[];
+ rows.forEach((row,index)=>{
+  if(!row.memberId)issues.push({index,reason:row.matchType==='ambiguous'?'Ambiguous match':'Unmatched name'});
+  else if(counts.get(row.memberId)>1)issues.push({index,reason:'Duplicate member selection'});
+  else matched.push(index);
+ });
+ return {matched,issues,unmatched:issues.filter(i=>!rows[i.index].memberId).length,duplicates:issues.filter(i=>rows[i.index].memberId).length};
 }

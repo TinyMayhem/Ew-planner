@@ -6,7 +6,7 @@ import {trainLabelForDate} from './r4-train-schedule.mjs';
 import {initScreenshotWizard} from './r4-screenshot-wizard.mjs?version=active-pickers-ds-cleanup-20261124';
 import {initConductorSearch} from './r4-conductor-search.mjs';
 import {initTrainHistoryChecker} from './r4-train-history-checker.mjs';
-import {parseDsCsv,parseDsCsvOutcome,parseDsCsvOpponent,matchDsCsvRows} from './r4-ds-csv.mjs';
+import {parseDsCsv,parseDsCsvOutcome,parseDsCsvOpponent,matchDsCsvRows,rankDsCsvMatches,dsCsvReviewState} from './r4-ds-csv.mjs?v=20261220-auto-review';
 
 (()=>{'use strict';
 const $=id=>document.getElementById(id), fmt=n=>Number(n).toLocaleString('en-CA');
@@ -442,24 +442,46 @@ async function previewDsCsv(){
   const root=$('ds-csv-review');
   root.append(text('h3','Review '+rows.length+' players · Team '+target.team.toUpperCase()+' · '+target.date),
    text('p','Season: '+$('season').selectedOptions[0]?.textContent+' · '+(target.mode==='replace'?'REPLACE entire team scoreboard':'Add / update scores')+' · '+(saved?.rows?.length||0)+' existing scores · '+dsOutcomeLabel(outcome||saved?.outcome)+' · '+dsOpponentLabel(opponent||saved?.opponent),'stat-muted'));
-  const selectors=[];
-  for(const row of mapped){
-   const line=text('div',null,'stat-fields'),select=document.createElement('select');
-   select.setAttribute('aria-label','Match '+row.name);
-   select.append(new Option('Choose correct member…',''));
-   for(const m of roster)select.append(new Option(m.display_name,m.id));
-   select.value=row.memberId||'';
-   const label=text('label',row.name+' · '+fmt(row.points)+' points');label.append(select);line.append(label);root.append(line);selectors.push(select);
-  }
-  const save=text('button','Confirm and save DS CSV','stat-button primary');save.type='button';
-  const check=()=>{const ids=selectors.map(s=>s.value);const missing=ids.filter(id=>!id).length,dups=ids.filter(Boolean).length-new Set(ids.filter(Boolean)).size;
-   save.disabled=dsCsvBusy||missing>0||dups>0;
-   dsCsvStatus(missing||dups?missing+' unmatched names · '+dups+' duplicate player selections. Correct before saving.':'All '+ids.length+' rows matched. Review the scores and confirm.',!!(missing||dups));
+  const review=text('div',null,'ds-csv-match-review');
+  root.append(review);
+  const save=text('button','Save DS CSV','stat-button primary');save.type='button';
+  const check=()=>{
+   const result=dsCsvReviewState(mapped);
+   save.disabled=dsCsvBusy||result.issues.length>0;
+   dsCsvStatus(result.matched.length+' of '+mapped.length+' automatically matched or resolved'+(result.issues.length?' · '+result.unmatched+' unmatched · '+result.duplicates+' duplicate rows. Resolve the red entries before saving.':'. Ready for one confirmation.'),!!result.issues.length);
+   review.replaceChildren();
+   if(result.issues.length){
+    review.append(text('h3','Needs attention ('+result.issues.length+')'));
+    for(const {index,reason} of result.issues){
+     const row=mapped[index],line=text('div',null,'ds-csv-issue');
+     const label=text('label',row.name+' · '+fmt(row.points)+' points');
+     const select=document.createElement('select');select.setAttribute('aria-label','Match '+row.name);
+     select.append(new Option('Choose correct member…',''));
+     for(const m of rankDsCsvMatches(row.name,roster,aliases()))select.append(new Option(m.name,m.id));
+     select.value=row.memberId||'';
+     select.onchange=()=>{row.memberId=select.value||null;row.matchType=select.value?'confirmed':'unmatched';check()};
+     label.append(select);line.append(text('span',reason,'stat-flag blocked'),label);review.append(line);
+    }
+   }
+   if(result.matched.length){
+    const details=text('details',null,'ds-csv-matched');
+    details.append(text('summary','View '+result.matched.length+' matched scores'));
+    for(const index of result.matched){
+     const row=mapped[index],line=text('div',null,'stat-row');
+     const canonical=roster.find(m=>m.id===row.memberId)?.display_name||row.name;
+     const name=text('div');name.append(text('strong',canonical));
+     if(row.name!==canonical)name.append(text('small','CSV: '+row.name,'stat-muted'));
+     const change=text('button','Change match','stat-button');change.type='button';
+     change.setAttribute('aria-label','Change match for '+row.name);
+     change.onclick=()=>{row.memberId=null;row.matchType='unmatched';check()};
+     line.append(name,text('span',fmt(row.points)+' pts','stat-muted'),change);details.append(line);
+    }
+    review.append(details);
+   }
   };
-  selectors.forEach(s=>s.addEventListener('change',check));
   save.onclick=async()=>{
    if(dsCsvBusy||seq!==dsCsvSequence||dsCsvTargetKey(target)!==dsCsvTargetKey(dsCsvTarget()))return;
-   const ids=selectors.map(s=>s.value);if(ids.some(id=>!id)||new Set(ids).size!==ids.length)return;
+   const ids=mapped.map(row=>row.memberId);if(dsCsvReviewState(mapped).issues.length)return;
    const currentRoster=members();
    const payload=ids.map((id,i)=>({name:currentRoster.find(m=>m.id===id)?.display_name,points:rows[i].points}));
    if(payload.some(r=>!r.name)){dsCsvStatus('Member roster changed. Review the file again.',true);return}
