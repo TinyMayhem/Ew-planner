@@ -104,9 +104,9 @@ function longestWait({members,history,date,vsRecordCounts={}}){
  return members.slice().sort((a,b)=>Number(last.has(a.id))-Number(last.has(b.id))||(last.get(a.id)||'').localeCompare(last.get(b.id)||'')||(vsRecordCounts[b.id]||0)-(vsRecordCounts[a.id]||0)||String(a.display_name??a.name).localeCompare(String(b.display_name??b.name))||a.id.localeCompare(b.id)).map(idKey);
 }
 // Continue leadership rotation from all recorded calendars, not the double-train cutover.
-// Keep new-system round counts intact; use oldest actual leadership seat as the
-// priority within each conductor round. VIP has randomized priority. Exclude vote/participation
-// rewards and future reservations from historical rotation priority.
+// Conductors retain the existing round counts and oldest-seat tiebreaker.
+// VIPs are ordered by their own last recorded leadership VIP seat, oldest first.
+// Exclude vote/participation rewards and future reservations from priority.
 function rotationOrder({date,history,role,order,activeIds,trainNo=1}){
  const prior=history.filter(a=>(dateOf(a)<date||dateOf(a)===date&&(slotOf(a)??1)<trainNo)&&categoryOf(a)==='r4');
  const last=new Map(),counts=new Map();
@@ -117,20 +117,11 @@ function rotationOrder({date,history,role,order,activeIds,trainNo=1}){
   if(!last.has(id)||stamp>last.get(id))last.set(id,stamp);
  }
  const candidates=order.filter(id=>activeIds.has(id));
- // Stable pseudorandom VIP order per server date. Prefer fewer new-system VIP
- // turns for fairness, but do not use historical conductor or VIP wait dates.
- // The same date gives the same suggestion on refresh and in rotation previews.
- if(role==='vip'){
-  const priority=id=>{
-   let h=2166136261;
-   for(const c of 'leadership-vip:'+date+':'+id)h=Math.imul(h^c.charCodeAt(0),16777619);
-   h=Math.imul(h^(h>>>16),0x85ebca6b);
-   h=Math.imul(h^(h>>>13),0xc2b2ae35);
-   return (h^(h>>>16))>>>0;
-  };
-  return candidates.sort((a,b)=>(counts.get(a)||0)-(counts.get(b)||0)||priority(a)-priority(b)||String(a).localeCompare(String(b)));
- }
- return candidates.sort((a,b)=>(counts.get(a)||0)-(counts.get(b)||0)||(last.get(a)||'').localeCompare(last.get(b)||'')||order.indexOf(a)-order.indexOf(b));
+ const byWait=(a,b)=>(last.get(a)||'').localeCompare(last.get(b)||'')||order.indexOf(a)-order.indexOf(b);
+ // No linked VIP record means first priority. Conducting a train does not
+ // reset VIP wait, and a new calendar or month does not reset history.
+ if(role==='vip')return candidates.sort(byWait);
+ return candidates.sort((a,b)=>(counts.get(a)||0)-(counts.get(b)||0)||byWait(a,b));
 }
 // Both primary suggestions and backups use the same ranking and rotation gates.
 function rankedSeatIds({mode,slot,role,slots,date,history,members,exceptions=[],ranking=[],teamA=[],teamB=[],rotation=R4_ROSTER.map(x=>x.memberId),rosterIds=[],vsRecordCounts={},vipSkips=[],manualRanking=null}){
@@ -516,15 +507,15 @@ function renderWeeklyExclusions(){
 let lastSkipMode=null;
 function renderSkips(){
  const box=$('vip-skips');box.replaceChildren();
- const never=mode()==='never',ctx=lastTrainContext(),options=extra(),details=box.closest('details');
+ const never=mode()==='never',leadership=mode()==='r4',ctx=lastTrainContext(),options=extra(),details=box.closest('details');
  if(never&&lastSkipMode!==mode())details.open=true;lastSkipMode=mode();
- details.querySelector('summary').textContent=never?'Never Had / Longest Wait · review candidates':'Weekly VIP deferrals (up to 35 suggestions)';
+ details.querySelector('summary').textContent=never?'Never Had / Longest Wait · review candidates':leadership?'Weekly VIP deferrals · longest R4 VIP wait first':'Weekly VIP deferrals (up to 35 suggestions)';
  box.classList.toggle('checks',!never);
  box.classList.toggle('dt-candidate-list',never);
  box.style.gridTemplateColumns='';box.style.maxHeight='';
  if(never)box.append(el('p','Sorted by longest wait across both roles. Review the last conductor and VIP dates separately. No linked record may indicate an unverified older nickname.','muted dt-candidate-hint'));
  const eligible=(id,role)=>!t.eligibility({id,role,date:date(),mode:mode(),members,history,...options}).length;
- const ranked=t.longestWait({members,history,date:date(),vsRecordCounts:options.vsRecordCounts});
+ const ranked=leadership?t.rotationOrder({date:date(),history,role:'vip',order:rotation(),activeIds:leaderIds()}):t.longestWait({members,history,date:date(),vsRecordCounts:options.vsRecordCounts});
  const ids=ranked.filter(id=>{if(!never)return eligible(id,'vip')||skipIds().includes(id);const m=members.find(m=>m.id===id);return m&&!m.archived_at&&!m.departed&&!leaderIds().has(id)&&(eligible(id,'vip')||eligible(id,'conductor')||skipIds().includes(id)||excludedFor(id));}).slice(0,35);
  for(const id of ids){
   const label=el('label'),input=el('input');input.type='checkbox';input.checked=skipIds().includes(id);input.setAttribute('aria-label','Defer VIP for '+name(id));input.onchange=()=>{toggleSkip(id,input.checked);if(mode()==='roulette')updatePool();else render();};
