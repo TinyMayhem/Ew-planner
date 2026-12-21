@@ -1,7 +1,7 @@
 import {parseRankLines,matchRoster,autoVerifyRosterRow,normalizeIgn,validateConfirmedRows,groupScreenshotRows} from './r4-ocr-parser.mjs?version=auto90-v1-20261106';
 import {scanRankingScreenshot} from './r4-ocr-browser.mjs?version=nickname-v6-20261104';
 import {languagesForOcr,describeLanguagePacks,OCR_LANGUAGE_MODES} from './r4-ocr-languages.mjs?version=scan-v4-20261104';
-import {parseCsv,guessColumn,rowsFromCsv} from './r4-csv-utils.mjs';
+import {DS_TEAM_MAX,isDsFriday,latestDsFriday} from './r4-ds-csv.mjs?v=20261220-fridays';
 import {resolvePollOcrName,rankPollMemberMatches} from './r4-poll-parser.mjs';
 import {weekStart,validTarget} from './r4-csv-utils.mjs';
 
@@ -151,7 +151,7 @@ function makeRowCard({image,row,index,group,roster,aliases,redraw,updateStatus,d
 export function initScreenshotWizard({getMembers,getAliases,getSeason,reload,submit,today}){
  const root=$('ocr-wizard');if(!root)return;
  let images=[],busy=false,lastSaved=null,historyBusy=false;
- root.innerHTML='<p class="ocr-current-build"><strong>SCANNER v5.3 · OVERLAP REVIEW</strong> · Game-row previews + quality checking. If you still see the old Member name / Score table, refresh this page.</p><div class="ocr-start"><div class="stat-fields"><label>1. What are you uploading?<select id="ocr-type"><option value="vs_daily">VS daily scores</option><option value="vs_weekly">VS weekly totals</option><option value="donations_weekly">Weekly donations</option><option value="ds_team_a">DS Team A · full scores</option><option value="ds_team_b">DS Team B · full scores</option></select></label><label>2. Date shown on the results<input id="ocr-date" type="date" required></label><label class="ocr-file-label">3. Add screenshots (up to 15)<input id="ocr-files" type="file" accept="image/png,image/jpeg,image/webp" multiple></label><label>Player name languages<select id="ocr-languages"><option value="auto">Auto: languages in UTW roster</option><option value="all">English + Korean + Chinese + Japanese</option><option value="eng">English only (faster)</option><option value="ko">English + Korean</option><option value="zh">English + Chinese (both scripts)</option><option value="ja">English + Japanese</option></select></label></div><p class="stat-muted">For a full VS or donation roster, select all 11 screenshots together. Keep the same report date for the batch. The site scans locally and never saves scores before you confirm. The green self-ranking footer is skipped automatically. Korean, Chinese and Japanese names are supported. Auto selects languages found in the roster. Choose All languages for new names not yet in the roster.</p><button type="button" id="ocr-begin" class="stat-button primary">Read my screenshots</button><div id="ocr-ds-csv-box" hidden class="stat-fields"><label>Or use DS Team CSV (member_name,points)<input id="ocr-ds-csv" type="file" accept=".csv,text/csv"></label><button type="button" id="ocr-ds-csv-read" class="stat-button">Review DS Team CSV</button><label>Updating existing team results<select id="ocr-ds-update-mode"><option value="append">Add names / update scores</option><option value="replace">Replace entire team scoreboard</option></select></label></div><p id="ocr-progress" role="status" aria-live="polite"></p></div><div id="ocr-review" hidden><h3>4. Check the names and scores</h3><p class="stat-muted">Look at each screenshot and correct anything the scanner missed. Add missing people. Matching players with the same score appear once, labelled “Duplicate, counted once”. For VS uploads, unique roster-name matches at 90% or higher are pre-checked only when the score is readable. Review the auto-checked names and scores, and uncheck anything incorrect. Other rows need manual verification. Different scores for the same player are flagged and must be resolved before saving.</p><div id="ocr-images"></div><div id="ocr-ds-fields" hidden><div class="stat-fields"><label>DS MVP / 1st<select id="ocr-ds-first"></select></label><label>2nd<select id="ocr-ds-second"></select></label><label>3rd<select id="ocr-ds-third"></select></label><label>Team<select id="ocr-ds-podium-team"><option value="">Not specified</option><option value="a">Team A</option><option value="b">Team B</option></select></label><label>Opponent (optional)<input id="ocr-ds-opponent" maxlength="80" placeholder="Opponent alliance"></label></div><p class="stat-muted">Review the original screenshot and choose the correct podium order. Only the first image is saved as private match evidence.</p></div><p id="ocr-ready" role="status"></p><div class="ocr-actions"><button type="button" id="ocr-save" class="stat-button primary">Confirm and save results</button><button type="button" id="ocr-reset" class="stat-button">Start over</button></div></div><div id="ocr-success" class="ocr-success" hidden><strong id="ocr-success-message"></strong><button type="button" id="ocr-undo" class="stat-button">Undo this upload</button></div><details class="ocr-history" open><summary>Recent screenshot uploads and Undo</summary><p class="stat-muted">You can undo a mistaken upload even after refreshing this page. The owner audit log keeps a recoverable record.</p><div id="ocr-history-list"></div></details><datalist id="ocr-names"></datalist>';
+ root.innerHTML='<p class="ocr-current-build"><strong>SCANNER v5.3 · OVERLAP REVIEW</strong> · Game-row previews + quality checking. If you still see the old Member name / Score table, refresh this page.</p><div class="ocr-start"><div class="stat-fields"><label>1. What are you uploading?<select id="ocr-type"><option value="vs_daily">VS daily scores</option><option value="vs_weekly">VS weekly totals</option><option value="donations_weekly">Weekly donations</option><option value="ds_team_a">DS Team A · full scores</option><option value="ds_team_b">DS Team B · full scores</option></select></label><label>2. Date shown on the results<input id="ocr-date" type="date" required></label><label class="ocr-file-label">3. Add screenshots (up to 15)<input id="ocr-files" type="file" accept="image/png,image/jpeg,image/webp" multiple></label><label>Player name languages<select id="ocr-languages"><option value="auto">Auto: languages in UTW roster</option><option value="all">English + Korean + Chinese + Japanese</option><option value="eng">English only (faster)</option><option value="ko">English + Korean</option><option value="zh">English + Chinese (both scripts)</option><option value="ja">English + Japanese</option></select></label></div><p class="stat-muted">For a full VS or donation roster, select all 11 screenshots together. Keep the same report date for the batch. The site scans locally and never saves scores before you confirm. The green self-ranking footer is skipped automatically. Korean, Chinese and Japanese names are supported. Auto selects languages found in the roster. Choose All languages for new names not yet in the roster.</p><button type="button" id="ocr-begin" class="stat-button primary">Read my screenshots</button><div id="ocr-ds-csv-box" hidden class="stat-fields"><button type="button" id="ocr-ds-csv-read" class="stat-button">Open separate Team CSV uploader</button><label>Updating existing team screenshot results<select id="ocr-ds-update-mode"><option value="append">Add names / update scores</option><option value="replace">Replace entire team scoreboard</option></select></label></div><p id="ocr-progress" role="status" aria-live="polite"></p></div><div id="ocr-review" hidden><h3>4. Check the names and scores</h3><p class="stat-muted">Look at each screenshot and correct anything the scanner missed. Add missing people. Matching players with the same score appear once, labelled “Duplicate, counted once”. For VS uploads, unique roster-name matches at 90% or higher are pre-checked only when the score is readable. Review the auto-checked names and scores, and uncheck anything incorrect. Other rows need manual verification. Different scores for the same player are flagged and must be resolved before saving.</p><div id="ocr-images"></div><div id="ocr-ds-fields" hidden><div class="stat-fields"><label>DS MVP / 1st<select id="ocr-ds-first"></select></label><label>2nd<select id="ocr-ds-second"></select></label><label>3rd<select id="ocr-ds-third"></select></label><label>Team<select id="ocr-ds-podium-team"><option value="">Not specified</option><option value="a">Team A</option><option value="b">Team B</option></select></label><label>Opponent (optional)<input id="ocr-ds-opponent" maxlength="80" placeholder="Opponent alliance"></label></div><p class="stat-muted">Review the original screenshot and choose the correct podium order. Only the first image is saved as private match evidence.</p></div><p id="ocr-ready" role="status"></p><div class="ocr-actions"><button type="button" id="ocr-save" class="stat-button primary">Confirm and save results</button><button type="button" id="ocr-reset" class="stat-button">Start over</button></div></div><div id="ocr-success" class="ocr-success" hidden><strong id="ocr-success-message"></strong><button type="button" id="ocr-undo" class="stat-button">Undo this upload</button></div><details class="ocr-history" open><summary>Recent screenshot uploads and Undo</summary><p class="stat-muted">You can undo a mistaken upload even after refreshing this page. The owner audit log keeps a recoverable record.</p><div id="ocr-history-list"></div></details><datalist id="ocr-names"></datalist>';
  const type=$('ocr-type'),date=$('ocr-date'),files=$('ocr-files'),languages=$('ocr-languages'),go=$('ocr-begin'),progress=$('ocr-progress'),
   review=$('ocr-review'),imageRoot=$('ocr-images'),dsFields=$('ocr-ds-fields'),ready=$('ocr-ready'),
   save=$('ocr-save'),reset=$('ocr-reset'),success=$('ocr-success'),successMessage=$('ocr-success-message'),undo=$('ocr-undo');
@@ -166,7 +166,13 @@ export function initScreenshotWizard({getMembers,getAliases,getSeason,reload,sub
   review.hidden=true;success.hidden=true;imageRoot.replaceChildren();progress.textContent='';
  };
  reset.onclick=clear;
- type.addEventListener('change',()=>{if(!review.hidden)clear();files.multiple=type.value!=='ds';$('ocr-ds-csv-box').hidden=!/^ds_team_[ab]$/.test(type.value);});
+ type.addEventListener('change',()=>{
+  if(!review.hidden)clear();files.multiple=type.value!=='ds';
+  const ds=/^ds(?:_team_[ab])?$/.test(type.value);
+  $('ocr-ds-csv-box').hidden=!/^ds_team_[ab]$/.test(type.value);
+  if(ds){date.min='2025-01-03';date.step='7';date.max=latestDsFriday(today());if(!isDsFriday(date.value)||date.value>today())date.value=latestDsFriday(today())}
+  else{date.removeAttribute('min');date.removeAttribute('step');date.removeAttribute('max')}
+ });
  files.addEventListener('change',()=>{if(files.files.length)hint(progress,files.files.length+' screenshot'+(files.files.length===1?'':'s')+' selected. Click “Read my screenshots”.')});
  async function history(){
   if(historyBusy)return;historyBusy=true;
@@ -262,12 +268,12 @@ export function initScreenshotWizard({getMembers,getAliases,getSeason,reload,sub
   const grouped=isDs?null:groupScreenshotRows(images,getMembers(),getAliases());
   const groups=grouped?.groups||[],verified=groups.filter(g=>g.row.confirmed).length,
     autoChecked=groups.filter(g=>g.row.confirmed&&g.row.autoMatched).length;
-  const conflicts=grouped?.conflicts||[];
-  ready.classList.toggle('error',conflicts.length>0);
+  const conflicts=grouped?.conflicts||[],tooMany=type.value.startsWith('ds_team_')&&groups.length>DS_TEAM_MAX;
+  ready.classList.toggle('error',conflicts.length>0||tooMany);
   ready.textContent=isDs?images.length+' DS screenshot loaded · select the correct podium players':
    verified+'/'+groups.length+' unique entries checked ('+autoChecked+' automatic) · '+grouped.duplicateCount+' duplicate row'+(grouped.duplicateCount===1?'':'s')+' counted once'+
-   (conflicts.length?' · '+conflicts.length+' score conflict'+(conflicts.length===1?'':'s')+' to resolve before saving':'');
-  save.disabled=busy||!images.length||(!isDs&&(!groups.length||verified!==groups.length||conflicts.length>0));
+   (conflicts.length?' · '+conflicts.length+' score conflict'+(conflicts.length===1?'':'s')+' to resolve before saving':'')+(tooMany?' · Maximum 30 players per team. Remove extra entries.':'');
+  save.disabled=busy||!images.length||tooMany||(!isDs&&(!groups.length||verified!==groups.length||conflicts.length>0));
  }
  function prepareRow(row,roster,aliases){
   if(type.value.startsWith('ds_team_')){
@@ -280,26 +286,15 @@ export function initScreenshotWizard({getMembers,getAliases,getSeason,reload,sub
   const prepared={...row,ocrGuess:row.name,name:m.type==='exact'?m.name:row.name,confirmed:false,deleted:false};
   return ['vs_daily','vs_weekly'].includes(type.value)?autoVerifyRosterRow(prepared,roster,aliases):prepared;
  }
- $('ocr-ds-csv-read').onclick=async()=>{
+ $('ocr-ds-csv-read').onclick=()=>{
   if(!/^ds_team_[ab]$/.test(type.value)){hint(progress,'Select DS Team A or B first.',true);return}
-  const file=$('ocr-ds-csv').files?.[0];
-  if(!file){hint(progress,'Choose a CSV with member_name and points columns.',true);return}
-  if(file.size>200000){hint(progress,'CSV must be under 200 KB.',true);return}
-  try{
-   const csv=parseCsv(await file.text());
-   const nameCol=guessColumn(csv.head,/(?:name|member|nickname|player|commander)/i,0);
-   const pointsCol=guessColumn(csv.head,/(?:point|score|damage|total)/i,1);
-   const rows=rowsFromCsv(csv.matrix,nameCol,pointsCol).map(x=>prepareRow(x,getMembers(),getAliases()));
-   images.forEach(x=>URL.revokeObjectURL(x.url));images=[];
-   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="450" height="220"><rect width="100%" height="100%" fill="#f4f1e9"/><text x="28" y="100" font-family="sans-serif" font-size="22" fill="#275038">DS Team CSV</text><text x="28" y="140" font-family="sans-serif" font-size="14" fill="#275038">Verify names and scores</text></svg>';
-   images.push({file,url:URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'})),rows,
-    ocrText:'CSV imported for review',unread:[],diagnostics:'Check each player and score before saving.'});
-   success.hidden=true;review.hidden=false;render();hint(progress,'CSV ready. Confirm '+rows.length+' names and scores.');
-  }catch(e){hint(progress,'CSV review failed: '+e.message,true)}
+  const team=type.value.endsWith('_a')?'a':'b';
+  document.dispatchEvent(new CustomEvent('utw:open-ds-csv',{detail:{team,date:isDsFriday(date.value)?date.value:latestDsFriday(today())}}));
  };
  go.onclick=async()=>{
   if(busy)return;const selected=[...files.files];
   if(!selected.length){hint(progress,'Choose screenshot images first.',true);return}
+  if((type.value==='ds'||type.value.startsWith('ds_team_'))&&(!isDsFriday(date.value)||date.value>today())){hint(progress,'Choose a Friday DS match date, no later than today.',true);return}
   if(!date.value||!validTarget(type.value==='ds'||type.value.startsWith('ds_team_')?'vs_daily':type.value,type.value==='ds'||type.value.startsWith('ds_team_')?date.value:type.value==='vs_daily'?date.value:weekStart(date.value))){
    hint(progress,'Select a valid reporting date.',true);return;
   }
@@ -351,6 +346,8 @@ export function initScreenshotWizard({getMembers,getAliases,getSeason,reload,sub
   const metric=type.value,period=metric==='ds'||metric.startsWith('ds_team_')||metric==='vs_daily'?date.value:weekStart(date.value);
   let payload;
   try{
+   if((metric==='ds'||metric.startsWith('ds_team_'))&&(!isDsFriday(period)||period>today()))throw Error('DS results must use a Friday match date.');
+   if(metric.startsWith('ds_team_')&&grouped.groups.length>DS_TEAM_MAX)throw Error('Maximum 30 players per DS team.');
    if(metric==='ds'){
     const ids=['ocr-ds-first','ocr-ds-second','ocr-ds-third'].map(id=>$(id).value||null);
     if(!ids[0]||new Set(ids.filter(Boolean)).size!==ids.filter(Boolean).length)throw Error('Choose a valid, different MVP, second and third place.');

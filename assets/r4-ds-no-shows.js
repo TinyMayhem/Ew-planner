@@ -1,3 +1,4 @@
+import {isDsFriday,latestDsFriday} from './r4-ds-csv.mjs?v=20261220-fridays';
 const $=id=>document.getElementById(id);
 const el=(tag,value,cls)=>{const node=document.createElement(tag);if(value!=null)node.textContent=String(value);if(cls)node.className=cls;return node};
 const today=()=>new Date(Date.now()-7200000).toISOString().slice(0,10);
@@ -42,18 +43,18 @@ async function load(){
  finally{busy=false}
 }
 async function save(r){
- if(busy)return;busy=true;$('ds-noshow-save').disabled=true;
+ if(busy)return;if(r.status==='confirmed'&&!isDsFriday(r.event_date)){setStatus('Choose the Friday DS match date.');return}busy=true;$('ds-noshow-save').disabled=true;
  try{await request('/api/r4-stats',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'ds_no_show',member_id:r.member_id,event_date:r.event_date,team:r.team,status:r.status,note:r.note,confirmed:r.confirmed===true})});
  $('ds-noshow-confirm').checked=false;$('ds-noshow-note').value='';busy=false;await load();setStatus(r.status==='cleared'?'Record cleared.':'No-show saved.');
  }catch(e){setStatus(e.message)}
  finally{busy=false;$('ds-noshow-save').disabled=false}
 }
-const now=today();$('ds-noshow-date').max=now;$('ds-noshow-date').value=now;$('ds-noshow-from').value=dateAdd(now,-28);$('ds-noshow-to').value=now;
+const now=today();$('ds-noshow-date').max=latestDsFriday(now);$('ds-noshow-date').value=latestDsFriday(now);$('ds-noshow-date').min='2025-01-03';$('ds-noshow-date').step='7';$('ds-noshow-from').value=dateAdd(now,-28);$('ds-noshow-to').value=now;
 $('ds-noshow-form').addEventListener('submit',e=>{e.preventDefault();void save({member_id:$('ds-noshow-member').value,event_date:$('ds-noshow-date').value,team:$('ds-noshow-team').value,note:$('ds-noshow-note').value,status:'confirmed',confirmed:$('ds-noshow-confirm').checked})});
 $('ds-noshow-refresh').addEventListener('click',load);
 $('ds-noshow-reset').addEventListener('click',()=>{for(const id of ['ds-noshow-from','ds-noshow-to','ds-noshow-filter-team','ds-noshow-search'])$(id).value='';$('ds-noshow-cleared').checked=false;void load()});
 for(const id of ['ds-noshow-from','ds-noshow-to','ds-noshow-filter-team'])$(id).addEventListener('change',load);
 $('ds-noshow-search').addEventListener('input',render);$('ds-noshow-cleared').addEventListener('change',render);
 const tab=$('tab-ds');
-const activate=()=>{if(!tab.hidden&&!loaded&&!busy){const match=$('ds-csv-date')?.value||$('ds-date')?.value;if(match&&match<=now)$('ds-noshow-date').value=match;void load()}};
+const activate=()=>{if(!tab.hidden&&!loaded&&!busy){const match=$('ds-date')?.value;if(isDsFriday(match)&&match<=now)$('ds-noshow-date').value=match;void load()}};
 new MutationObserver(activate).observe(tab,{attributes:true,attributeFilter:['hidden']});activate();

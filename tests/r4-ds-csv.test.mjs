@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseDsCsv,parseDsCsvOutcome,matchDsCsvRows,rankDsCsvMatches,dsCsvReviewState} from '../assets/r4-ds-csv.mjs';
+import {parseDsCsv,parseDsCsvOutcome,matchDsCsvRows,rankDsCsvMatches,dsCsvReviewState,parseDsCsvMatchMetadata,DS_TEAM_MAX,isDsFriday,latestDsFriday,dsTeamScoreCount} from '../assets/r4-ds-csv.mjs';
 import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 test('DS CSV recognizes exported columns, quoted scores and suffixes',()=>{
@@ -68,8 +68,95 @@ test('DS preview contains one save action, collapsed matched scores and correcti
  const preview=client.slice(client.indexOf('async function previewDsCsv'),client.indexOf('function downloadDsCsvTemplate'));
  assert.match(preview,/for\(const \{index,reason\} of result\.issues\)/);
  assert.match(preview,/text\('details',null,'ds-csv-matched'\)/);
- assert.match(preview,/save\.disabled=dsCsvBusy\|\|result\.issues\.length>0/);
+ assert.match(preview,/save\.disabled=upload\.busy\|\|result\.issues\.length>0\|\|over/);
  assert.equal((preview.match(/confirm\(/g)||[]).length,1);
  assert.equal((preview.match(/document\.createElement\('select'\)/g)||[]).length,1);
  assert.match(page,/Only uncertain or duplicate matches need correction/);
+});
+
+test('DS dates resolve to Fridays, not the default Monday or current day',()=>{
+ assert.equal(isDsFriday('2026-12-18'),true);
+ assert.equal(isDsFriday('2026-12-14'),false);
+ assert.equal(isDsFriday('2026-12-20'),false);
+ assert.equal(isDsFriday('2026-02-30'),false);
+ assert.equal(latestDsFriday('2026-12-20'),'2026-12-18');
+ assert.equal(latestDsFriday('2026-12-18'),'2026-12-18');
+ assert.equal(latestDsFriday('2026-12-14'),'2026-12-11');
+});
+test('DS CSV metadata isolates one team and one Friday date',()=>{
+ assert.deepEqual(parseDsCsvMatchMetadata('date,team,member,points\n2026-12-18,A,Mo,12'),{team:'a',date:'2026-12-18'});
+ assert.deepEqual(parseDsCsvMatchMetadata('member,points\nMo,12'),{team:null,date:null});
+ assert.throws(()=>parseDsCsvMatchMetadata('date,team,member,points\n2026-12-14,A,Mo,12'),/Friday/);
+ assert.throws(()=>parseDsCsvMatchMetadata('date,team,member,points\n2026-12-18,A,Mo,12\n2026-12-18,B,Tiny,20'),/separate files/);
+ assert.throws(()=>parseDsCsvMatchMetadata('date,team,member,points\n2026-12-18,A,Mo,12\n2026-12-11,A,Tiny,20'),/one Friday/);
+});
+test('DS CSV always uses personal points rather than alliance or opponent score',()=>{
+ const csv='date,team,alliance_score,opponent_score,member,points,result\n2026-12-18,B,252139,319308,Deggar,11468076,Loss';
+ assert.deepEqual(parseDsCsv(csv),[{name:'Deggar',points:11468076}]);
+ assert.deepEqual(parseDsCsv('member,score,points\nMo,1,300'),[{name:'Mo',points:300}]);
+ assert.throws(()=>parseDsCsv('member,alliance_score,opponent_score\nMo,99,100'),/needs member_name and points/);
+});
+test('DS CSV caps one team at 30 and append counts unique players across old and new scores',()=>{
+ const make=n=>'member_name,points\n'+Array.from({length:n},(_,i)=>'Player'+i+','+i).join('\n');
+ assert.equal(DS_TEAM_MAX,30);
+ assert.equal(parseDsCsv(make(30)).length,30);
+ assert.throws(()=>parseDsCsv(make(31)),/1 to 30/);
+ const old=Array.from({length:30},(_,i)=>({member_id:String(i)}));
+ assert.equal(dsTeamScoreCount(old,[{memberId:'1'}],'append'),30);
+ assert.equal(dsTeamScoreCount(old,[{memberId:'31'}],'append'),31);
+ assert.equal(dsTeamScoreCount(old,[{memberId:'31'}],'replace'),1);
+});
+test('separate team CSV controls route the old scanner import to the safe reviewer',()=>{
+ const page=readFileSync('lib/r4-stats-page.mjs','utf8'),client=readFileSync('assets/r4-stats.js','utf8'),wizard=readFileSync('assets/r4-screenshot-wizard.mjs','utf8'),api=readFileSync('api/r4-stats.mjs','utf8'),sql=readFileSync('supabase/r4-ds-friday-limits.sql','utf8');
+ for(const team of ['a','b'])for(const field of ['date','mode','outcome','opponent','file','preview','status','review'])assert.ok(page.includes('id="ds-csv-'+field+'-'+team+'"'));
+ assert.match(client,/meta.team&&meta.team!==team/);
+ assert.match(client,/meta.date/);
+ assert.match(wizard,/utw:open-ds-csv/);
+ assert.doesNotMatch(wizard,/guessColumn|rowsFromCsv/);
+ assert.match(api,/rows.length>DS_TEAM_MAX/);
+ assert.match(api,/validDsDate\(eventDate\)/);
+ assert.match(sql,/jsonb_array_length\(combined\)>30/);
+ assert.match(sql,/extract\(isodow from p_date\)<>5/);
+});
+
+test('the separate team reviewers read date from CSV and save the correct team and individual score',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ const {parseDsCsvOpponent}=await import('../assets/r4-ds-csv.mjs');
+ class Element{
+  constructor(tag,value=''){this.tag=tag;this.value=value;this.children=[];this.textContent='';this.disabled=false;this.files=[]}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(){}
+ }
+ const elements={season:{selectedOptions:[{textContent:'Post S5'}]},'ds-date':new Element('input')},saved=[];
+ for(const team of ['a','b'])for(const field of ['date','mode','outcome','opponent','file','preview','status','review']){
+  elements['ds-csv-'+field+'-'+team]=new Element('input',field==='date'?'2026-12-11':field==='mode'?'append':'');
+ }
+ const makeFile=raw=>({size:raw.length,text:async()=>raw});
+ elements['ds-csv-file-a'].files=[makeFile('date,team,member,alliance_score,points\n2026-12-18,A,Mo,9000,123')];
+ elements['ds-csv-file-b'].files=[makeFile('date,team,member,alliance_score,points\n2026-12-18,B,Tiny,8000,456')];
+ const roster=[{id:'mo',display_name:'Mo'},{id:'tiny',display_name:'Tiny'}];
+ const source=readFileSync('assets/r4-stats.js','utf8');
+ const script=source.slice(source.indexOf('const dsCsvState='),source.indexOf('function downloadDsCsvTemplate'));
+ const ctx={state:{data:{},season:'post-s5'},$:id=>elements[id],text:(tag,value,cls)=>Object.assign(new Element(tag),{textContent:value||'',className:cls}),
+  document:{createElement:tag=>new Element(tag)},Option:class extends Element{constructor(text,value){super('option',value);this.textContent=text}},
+  fetch:async()=>({ok:true,json:async()=>({teams:[]})}),URLSearchParams,normalize:s=>String(s).toLowerCase(),fmt:n=>String(n),
+  serverToday:()=> '2026-12-20',members:()=>roster,aliases:()=>[],dsOutcomeLabel:x=>x||'Not recorded',dsOpponentLabel:x=>x||'Not recorded',
+  parseDsCsv,parseDsCsvOutcome,parseDsCsvOpponent,parseDsCsvMatchMetadata,matchDsCsvRows,rankDsCsvMatches,dsCsvReviewState,DS_TEAM_MAX,isDsFriday,dsTeamScoreCount,
+  confirm:()=>true,post:async body=>saved.push(body),dsTeamBoards:async()=>{},loadDsArchive:async()=>{},candidates:async()=>{}};
+ runInNewContext(script+'\nthis.preview=previewDsCsv;',ctx);
+ await ctx.preview('a');await ctx.preview('b');
+ assert.equal(elements['ds-csv-date-a'].value,'2026-12-18');
+ assert.equal(elements['ds-csv-date-b'].value,'2026-12-18');
+ const saveA=elements['ds-csv-review-a'].children.find(e=>e.tag==='button');
+ const saveB=elements['ds-csv-review-b'].children.find(e=>e.tag==='button');
+ assert.equal(saveA.disabled,false);assert.equal(saveB.disabled,false);
+ await saveA.onclick();await saveB.onclick();
+ assert.deepEqual(JSON.parse(JSON.stringify(saved.map(({team,event_date,rows})=>({team,event_date,rows})))),[
+  {team:'a',event_date:'2026-12-18',rows:[{name:'Mo',points:123}]},
+  {team:'b',event_date:'2026-12-18',rows:[{name:'Tiny',points:456}]}
+ ]);
+ elements['ds-csv-file-a'].files=[makeFile('date,team,member,points\n2026-12-18,B,Tiny,456')];
+ await ctx.preview('a');
+ assert.match(elements['ds-csv-status-a'].textContent,/Use the separate Team B uploader/);
 });

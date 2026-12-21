@@ -21,6 +21,7 @@ import {saveContestStandings,rouletteSaveTies,validateSaveTieOrder} from '../lib
 import {GET as runDuelBackupCron} from '../lib/r4-duel-backup.mjs';
 import {latestThpSnapshotDate} from '../assets/r4-thp-roles.mjs';
 import {trainHistoryRows,memberTrainHistory,compareTrainWait} from '../lib/train-history-checker.mjs';
+import {DS_TEAM_MAX,isDsFriday} from '../assets/r4-ds-csv.mjs';
 
 const HEADERS={'Cache-Control':'private, no-store, max-age=0','X-Robots-Tag':'noindex, nofollow','X-Content-Type-Options':'nosniff'};
 export const validThp=value=>Number.isSafeInteger(value)&&value>=0;
@@ -29,6 +30,8 @@ export const validSquadPower=value=>value===null||Number.isSafeInteger(value)&&v
 const json=(body,status=200)=>Response.json(body,{status,headers:HEADERS});
 const isoDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
 const isMonday=v=>isoDate(v)&&new Date(v+'T00:00:00Z').getUTCDay()===1;
+const dsToday=()=>new Date(Date.now()-7200000).toISOString().slice(0,10);
+const validDsDate=v=>isDsFriday(v)&&v<=dsToday();
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(v);
 const name=v=>typeof v==='string'?v.trim().replace(/\s+/g,' ').slice(0,100):'';
 const key=v=>name(v).normalize('NFKC').toLocaleLowerCase('und');
@@ -434,13 +437,13 @@ export async function GET(request){
     historyPages('utw_ds_team_rankings','id,event_date,team,rows,revision,updated_by,updated_at,outcome,opponent','event_date.desc,team.asc,id.asc'),
     historyPages('utw_ds_team_changes','id,event_date,team,action,actor,created_at,before_outcome,after_outcome,before_opponent,after_opponent','id.desc')
    ]);
-   return json({season,teams,changes});
+   return json({season,teams:teams.filter(t=>isDsFriday(t.event_date)),changes});
   }
   if(q.get('ds_teams')==='1'){
    const at=q.get('date'),season=q.get('season')||'post-s5';
    const actor=await sessionUser(request);
    if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
-   if(!isoDate(at)||!/^[a-z0-9-]{2,30}$/.test(season))return json({error:'Choose DS date and season'},400);
+   if(!validDsDate(at)||!/^[a-z0-9-]{2,30}$/.test(season))return json({error:'Choose a Friday DS match date and season'},400);
    const [records,changes]=await Promise.all([
     list('utw_ds_team_rankings',{select:'id,season_id,event_date,team,rows,revision,updated_by,updated_at,outcome,opponent',
      season_id:'eq.'+season,event_date:'eq.'+at,order:'team.asc',limit:'2'}),
@@ -523,7 +526,7 @@ export async function GET(request){
       ...(selectedSeason?{season_id:'eq.'+selectedSeason}:{}),
       order:'event_date.desc,updated_at.desc',limit:'60'})
     ]);
-    const inWindow=r=>r.event_date>=from&&r.event_date<=through;
+    const inWindow=r=>isDsFriday(r.event_date)&&r.event_date>=from&&r.event_date<=through;
     dsEvent=podium.find(inWindow)||null;
     // Independent latest reports within the previous week. No stale-week fallback.
     dsTeamReports=['a','b'].map(team=>teams.find(r=>r.team===team&&inWindow(r))).filter(Boolean);
@@ -632,7 +635,7 @@ async function dsUpload(form,request){
  const team=form.get('team')||null;
  if(team!==null&&!['a','b'].includes(team))return json({error:'Choose Team A or Team B'},400);
  const opponent=clean(form.get('opponent'),80),notes=clean(form.get('notes'),500),file=form.get('screenshot');
- if(!isoDate(eventDate)||!uuid(first)||((second||third)&&![second,third].filter(Boolean).every(uuid))||new Set([first,second,third].filter(Boolean)).size!==[first,second,third].filter(Boolean).length)return json({error:'Select valid, different MVP / second / third members and a match date'},400);
+ if(!validDsDate(eventDate)||!uuid(first)||((second||third)&&![second,third].filter(Boolean).every(uuid))||new Set([first,second,third].filter(Boolean)).size!==[first,second,third].filter(Boolean).length)return json({error:'Select valid, different MVP / second / third members and a Friday match date'},400);
  if(!file||typeof file.arrayBuffer!=='function'||!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size<100||file.size>4*1024*1024)return json({error:'Upload a JPG, PNG, or WebP screenshot under 4 MB'},400);
  const bytes=new Uint8Array(await file.arrayBuffer());
  const isPng=bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71;
@@ -676,7 +679,7 @@ export async function POST(request){
     if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
     const {member_id,event_date,team,status}=body;
     const today=new Date(Date.now()-7200000).toISOString().slice(0,10);
-    if(!uuid(member_id)||!isoDate(event_date)||event_date>today||!['a','b'].includes(team)||!['confirmed','cleared'].includes(status))return json({error:'Invalid DS no-show record'},400);
+    if(!uuid(member_id)||!isoDate(event_date)||event_date>today||(status==='confirmed'&&!isDsFriday(event_date))||!['a','b'].includes(team)||!['confirmed','cleared'].includes(status))return json({error:'Choose a Friday DS no-show date'},400);
     if(status==='confirmed'&&body.confirmed!==true)return json({error:'Confirm the player was expected to attend and did not show up, not merely a substitute who could not enter.'},400);
     const member=await list('utw_stat_members',{select:'id,archived_at',id:'eq.'+member_id});
     if(member.length!==1||status==='confirmed'&&member[0].archived_at)return json({error:'Choose an active member'},400);
@@ -739,7 +742,7 @@ export async function POST(request){
     if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
     const {event_date:date,season_id:season,team,revision}=body,outcome=body.outcome??null;
     const opponent=body.opponent;
-    if(!isoDate(date)||typeof season!=='string'||!/^[a-z0-9-]{2,30}$/.test(season)||
+    if(!validDsDate(date)||typeof season!=='string'||!/^[a-z0-9-]{2,30}$/.test(season)||
      !['a','b'].includes(team)||!Number.isInteger(revision)||revision<1||
      (outcome!==null&&!['win','loss'].includes(outcome))||
      typeof opponent!=='string'||opponent.trim().length>120||/[\x00-\x1f\x7f]/.test(opponent))
@@ -758,9 +761,10 @@ export async function POST(request){
      mode=body.mode||'replace',rows=body.rows,outcome=body.outcome??null,opponent=body.opponent??null;
     if(opponent!==null&&(typeof opponent!=='string'||opponent.trim().length>120||/[\x00-\x1f\x7f]/.test(opponent)))return json({error:'Opponent must be at most 120 characters'},400);
     if(outcome!==null&&!['win','loss'].includes(outcome))return json({error:'Choose Win or Loss'},400);
-    if(!isoDate(eventDate)||typeof season!=='string'||!/^[a-z0-9-]{2,30}$/.test(season)||
+    if(!validDsDate(eventDate))return json({error:'DS results must be on a Friday, no later than today'},400);
+    if(!Array.isArray(rows)||rows.length<1||rows.length>DS_TEAM_MAX)return json({error:'Each DS team upload must contain 1 to 30 players'},400);
+    if(typeof season!=='string'||!/^[a-z0-9-]{2,30}$/.test(season)||
      !['a','b'].includes(team)||!['append','replace'].includes(mode)||
-     !Array.isArray(rows)||rows.length<1||rows.length>200||
      !(body.revision===null||Number.isInteger(body.revision)&&body.revision>=0))
      return json({error:'Choose a valid date, team, upload mode and reviewed scores'},400);
     const [members,aliases,seasons]=await Promise.all([

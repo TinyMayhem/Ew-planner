@@ -394,3 +394,12 @@
 .ds-csv-matched .stat-row{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
 .ds-csv-matched .stat-row>div:first-child{flex:1;min-width:140px;display:grid;gap:2px}
 .ds-csv-matched .stat-button{font-size:12px;padding:5px 8px}
+
+.ds-upload-grid{align-items:start}
+.ds-team-upload{border:1px solid #d4c3a3;min-width:0;box-shadow:none}
+.ds-team-upload h3{margin-top:0}
+.ds-team-upload-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+.ds-team-upload-fields label{display:grid;gap:6px;min-width:0;font-size:13px}
+.ds-team-upload-fields input,.ds-team-upload-fields select{width:100%;min-width:0;border:1px solid #c9bca0;border-radius:8px;padding:9px;background:#fff;color:#30281b;font:inherit}
+.ds-team-upload-fields label:last-child{grid-column:1/-1}
+@media(max-width:760px){.ds-upload-grid,.ds-team-upload-fields{grid-template-columns:1fr}}

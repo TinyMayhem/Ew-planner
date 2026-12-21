@@ -3,10 +3,10 @@ import {csvForReport,guessColumn,targetFromCsvDate,validTarget,rowsFromCsv,isRea
 import {archivedWeeks,vsWeekSlots,vsLeaderboard,vsMissingDaily,weekOf,scoreFlag} from './r4-vs-archive.mjs';
 import {stageForDate,stageRange,trainWarnings,isR4Train,addDays as trainAddDays} from './r4-train-rules.mjs';
 import {trainLabelForDate} from './r4-train-schedule.mjs';
-import {initScreenshotWizard} from './r4-screenshot-wizard.mjs?version=active-pickers-ds-cleanup-20261124';
+import {initScreenshotWizard} from './r4-screenshot-wizard.mjs?version=20261220-ds-fridays';
 import {initConductorSearch} from './r4-conductor-search.mjs';
 import {initTrainHistoryChecker} from './r4-train-history-checker.mjs';
-import {parseDsCsv,parseDsCsvOutcome,parseDsCsvOpponent,matchDsCsvRows,rankDsCsvMatches,dsCsvReviewState} from './r4-ds-csv.mjs?v=20261220-auto-review';
+import {parseDsCsv,parseDsCsvOutcome,parseDsCsvOpponent,matchDsCsvRows,rankDsCsvMatches,dsCsvReviewState,DS_TEAM_MAX,isDsFriday,latestDsFriday,dsTeamScoreCount,parseDsCsvMatchMetadata} from './r4-ds-csv.mjs?v=20261220-fridays';
 
 (()=>{'use strict';
 const $=id=>document.getElementById(id), fmt=n=>Number(n).toLocaleString('en-CA');
@@ -341,7 +341,7 @@ function renderDsArchive(){
    ranked.forEach((row,index)=>{if(!playerMatch(row.member_id))return;const line=text('div',null,'stat-row');line.append(text('strong','#'+(index+1)+' '+memberName(row.member_id)),text('span',fmt(row.points)+' pts','stat-muted'));detail.append(line)});
    const download=text('button','Download Team '+key.toUpperCase()+' CSV','stat-button');
    download.type='button';download.onclick=()=>{
-    const csv=[['member_name','points','outcome','opponent'],...ranked.map(row=>[memberName(row.member_id),row.points,board.outcome||'',board.opponent||''])].map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');
+    const csv=[['date','team','member_name','points','outcome','opponent'],...ranked.map(row=>[date,key.toUpperCase(),memberName(row.member_id),row.points,board.outcome||'',board.opponent||''])].map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');
     const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='utw-ds-team-'+key+'-'+date+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
    };
    const edit=text('button','View / edit Team '+key.toUpperCase(),'stat-button');edit.type='button';edit.onclick=()=>{$('ds-date').value=date;$('ds-manual-team').value=key;void dsTeamBoards();document.dispatchEvent(new CustomEvent('r4:focus',{detail:{focus:'ds-scores'}}));$('ds-team-boards').scrollIntoView({block:'start',behavior:'smooth'})};
@@ -358,7 +358,7 @@ let dsBoardSequence=0;
 async function dsTeamBoards(){
  const root=$('ds-team-boards');if(!root||!state.data)return;
  const date=$('ds-date').value,seq=++dsBoardSequence;
- if(!validDate(date)){root.replaceChildren(elEmpty('Select a valid DS date.'));return}
+ if(!isDsFriday(date)||date>serverToday()){root.replaceChildren(elEmpty('Choose a Friday match date, no later than today.'));return}
  root.replaceChildren(text('p','Loading DS Team A and Team B…','stat-muted'));
  try{
   const q=new URLSearchParams({ds_teams:'1',date,season:state.season});
@@ -384,8 +384,8 @@ async function dsTeamBoards(){
     const download=text('button','Download Team '+team.toUpperCase()+' CSV','stat-button');
     download.type='button';
     download.onclick=()=>{
-     const csv=[['member_name','points','outcome','opponent'],...[...saved.rows].sort((a,b)=>Number(b.points)-Number(a.points))
-       .map(x=>[memberName(x.member_id),x.points,saved.outcome||'',saved.opponent||''])]
+     const csv=[['date','team','member_name','points','outcome','opponent'],...[...saved.rows].sort((a,b)=>Number(b.points)-Number(a.points))
+       .map(x=>[saved.event_date,team.toUpperCase(),memberName(x.member_id),x.points,saved.outcome||'',saved.opponent||''])]
       .map(row=>row.map(value=>'"'+String(value).replaceAll('"','""')+'"').join(',')).join('\r\n');
      const url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}));
      const link=document.createElement('a');link.href=url;link.download='utw-ds-team-'+team+'-'+saved.event_date+'.csv';
@@ -405,8 +405,9 @@ async function dsTeamBoards(){
      card.append(clear);
     }
    }
-   const button=text('button','Upload Team '+team.toUpperCase()+' screenshots / CSV','stat-button primary');
-   button.type='button';button.onclick=()=>openDsTeamScanner(team);card.append(button);root.append(card);
+   const button=text('button','Upload Team '+team.toUpperCase()+' screenshots','stat-button');
+   button.type='button';button.onclick=()=>openDsTeamScanner(team);
+   const csv=text('button','Upload Team '+team.toUpperCase()+' CSV','stat-button primary');csv.type='button';csv.onclick=()=>openDsTeamCsv(team,date);card.append(csv,button);root.append(card);
   }
   if(data.changes?.length)root.append(text('p','Recent edits: '+data.changes.slice(0,5).map(x=>'Team '+x.team.toUpperCase()+' '+x.action+' by '+x.actor).join(' · '),'stat-muted'));
  }catch(e){if(seq===dsBoardSequence)root.replaceChildren(elEmpty(e.message))}
@@ -417,38 +418,48 @@ const parseDsScore=raw=>{
  const n=Number(match[1])*({k:1e3,m:1e6,b:1e9}[String(match[2]||'').toLowerCase()]||1);
  return Number.isSafeInteger(n)&&n>=0?n:null;
 };
-let dsCsvSequence=0,dsCsvBusy=false;
-const dsCsvStatus=(message,error=false)=>{const e=$('ds-csv-status');e.textContent=message;e.className=error?'stat-flag blocked':'stat-muted'};
-function resetDsCsv(){dsCsvSequence++;$('ds-csv-review').replaceChildren();dsCsvStatus('')}
-function dsCsvTarget(){return {season:state.season,date:$('ds-csv-date').value,team:$('ds-csv-team').value,mode:$('ds-csv-mode').value,outcome:$('ds-csv-outcome').value,opponent:$('ds-csv-opponent').value.trim()}}
+const dsCsvState={a:{sequence:0,busy:false},b:{sequence:0,busy:false}};
+const dsCsvEl=(team,field)=>$('ds-csv-'+field+'-'+team);
+const dsCsvStatus=(team,message,error=false)=>{const e=dsCsvEl(team,'status');e.textContent=message;e.className=error?'stat-flag blocked':'stat-muted'};
+function resetDsCsv(team){dsCsvState[team].sequence++;dsCsvEl(team,'review').replaceChildren();dsCsvStatus(team,'')}
+function dsCsvTarget(team){return {season:state.season,date:dsCsvEl(team,'date').value,team,mode:dsCsvEl(team,'mode').value,outcome:dsCsvEl(team,'outcome').value,opponent:dsCsvEl(team,'opponent').value.trim()}}
 const dsCsvTargetKey=t=>JSON.stringify(t);
-async function previewDsCsv(){
- if(dsCsvBusy)return;
- resetDsCsv();const seq=dsCsvSequence,target=dsCsvTarget(),file=$('ds-csv-file').files?.[0];
- if(!state.data||!isRealDate(target.date)||!['a','b'].includes(target.team)||!file){dsCsvStatus('Choose a valid match date, team and CSV file.',true);return}
- if(file.size>200000){dsCsvStatus('CSV must be under 200 KB.',true);return}
- dsCsvBusy=true;$('ds-csv-preview').disabled=true;
+async function previewDsCsv(team){
+ const upload=dsCsvState[team];if(upload.busy)return;
+ resetDsCsv(team);const seq=upload.sequence,file=dsCsvEl(team,'file').files?.[0];let target=dsCsvTarget(team);
+ if(!state.data||!file){dsCsvStatus(team,'Choose a Team '+team.toUpperCase()+' CSV file.',true);return}
+ if(file.size>200000){dsCsvStatus(team,'CSV must be under 200 KB.',true);return}
+ upload.busy=true;dsCsvEl(team,'preview').disabled=true;
  try{
-  const raw=await file.text(),rows=parseDsCsv(raw),csvOutcome=parseDsCsvOutcome(raw),csvOpponent=parseDsCsvOpponent(raw);
-  if(target.opponent&&csvOpponent&&normalize(target.opponent)!==normalize(csvOpponent))throw Error('CSV opponent conflicts with entered opponent. Use the matching opponent or leave the input blank.');
-  if(target.outcome&&csvOutcome&&target.outcome!==csvOutcome)throw Error('CSV result conflicts with selected match result. Choose the matching result or leave the selection blank.');
+  const raw=await file.text();
+  if(seq!==upload.sequence||dsCsvTargetKey(target)!==dsCsvTargetKey(dsCsvTarget(team)))return;
+  const meta=parseDsCsvMatchMetadata(raw);
+  if(meta.team&&meta.team!==team)throw Error('This is Team '+meta.team.toUpperCase()+' CSV. Use the separate Team '+meta.team.toUpperCase()+' uploader.');
+  if(meta.date){dsCsvEl(team,'date').value=meta.date;target=dsCsvTarget(team)}
+  if(!isDsFriday(target.date)||target.date>serverToday())throw Error('DS results must use a Friday match date, no later than today.');
+  const rows=parseDsCsv(raw),csvOutcome=parseDsCsvOutcome(raw),csvOpponent=parseDsCsvOpponent(raw);
   const params=new URLSearchParams({ds_teams:'1',date:target.date,season:target.season});
   const response=await fetch('/api/r4-stats?'+params,{credentials:'same-origin',cache:'no-store'});
   const prior=await response.json();if(!response.ok)throw Error(prior.error||'Could not check saved team results');
-  if(seq!==dsCsvSequence||dsCsvTargetKey(target)!==dsCsvTargetKey(dsCsvTarget()))return;
-  const saved=(prior.teams||[]).find(t=>t.team===target.team);
-  const outcome=target.outcome||csvOutcome||null,opponent=target.opponent||csvOpponent||null;
+  if(seq!==upload.sequence||dsCsvTargetKey(target)!==dsCsvTargetKey(dsCsvTarget(team)))return;
+  const saved=(prior.teams||[]).find(t=>t.team===team);
+  const otherIds=new Set(((prior.teams||[]).find(t=>t.team!==team)?.rows||[]).map(r=>r.member_id));
+  const outcome=target.outcome||saved?.outcome||csvOutcome||null,opponent=target.opponent||saved?.opponent||csvOpponent||null;
   const roster=members(),mapped=matchDsCsvRows(rows,roster,aliases());
-  const root=$('ds-csv-review');
+  const root=dsCsvEl(team,'review');
   root.append(text('h3','Review '+rows.length+' players · Team '+target.team.toUpperCase()+' · '+target.date),
    text('p','Season: '+$('season').selectedOptions[0]?.textContent+' · '+(target.mode==='replace'?'REPLACE entire team scoreboard':'Add / update scores')+' · '+(saved?.rows?.length||0)+' existing scores · '+dsOutcomeLabel(outcome||saved?.outcome)+' · '+dsOpponentLabel(opponent||saved?.opponent),'stat-muted'));
+  if(csvOutcome&&csvOutcome!==outcome)root.append(text('p','CSV says '+dsOutcomeLabel(csvOutcome)+'. Using the '+(target.outcome?'entered':'saved')+' result: '+dsOutcomeLabel(outcome)+'.','stat-muted'));
+  if(csvOpponent&&normalize(csvOpponent)!==normalize(opponent))root.append(text('p','CSV opponent: '+csvOpponent+'. Using the '+(target.opponent?'entered':'saved')+' opponent: '+opponent+'.','stat-muted'));
   const review=text('div',null,'ds-csv-match-review');
   root.append(review);
-  const save=text('button','Save DS CSV','stat-button primary');save.type='button';
+  const save=text('button','Save Team '+team.toUpperCase()+' CSV','stat-button primary');save.type='button';
   const check=()=>{
    const result=dsCsvReviewState(mapped);
-   save.disabled=dsCsvBusy||result.issues.length>0;
-   dsCsvStatus(result.matched.length+' of '+mapped.length+' automatically matched or resolved'+(result.issues.length?' · '+result.unmatched+' unmatched · '+result.duplicates+' duplicate rows. Resolve the red entries before saving.':'. Ready for one confirmation.'),!!result.issues.length);
+   const total=dsTeamScoreCount(saved?.rows||[],mapped,target.mode),over=total>DS_TEAM_MAX;
+   const overlap=mapped.filter(row=>otherIds.has(row.memberId));
+   save.disabled=upload.busy||result.issues.length>0||over||overlap.length>0;
+   dsCsvStatus(team,result.matched.length+' of '+mapped.length+' automatically matched or resolved'+(result.issues.length?' · '+result.unmatched+' unmatched · '+result.duplicates+' duplicate rows. Resolve the red entries before saving.':'. '+total+' / '+DS_TEAM_MAX+' team players.')+(over?' Too many players. Select Replace if this is a full scoreboard.':'')+(overlap.length?' Already on the other team: '+overlap.map(r=>r.name).join(', ')+'. Correct the team assignment first.':''),!!(result.issues.length||over||overlap.length));
    review.replaceChildren();
    if(result.issues.length){
     review.append(text('h3','Needs attention ('+result.issues.length+')'));
@@ -480,33 +491,33 @@ async function previewDsCsv(){
    }
   };
   save.onclick=async()=>{
-   if(dsCsvBusy||seq!==dsCsvSequence||dsCsvTargetKey(target)!==dsCsvTargetKey(dsCsvTarget()))return;
-   const ids=mapped.map(row=>row.memberId);if(dsCsvReviewState(mapped).issues.length)return;
+   if(upload.busy||seq!==upload.sequence||dsCsvTargetKey(target)!==dsCsvTargetKey(dsCsvTarget(team)))return;
+   const ids=mapped.map(row=>row.memberId);if(dsCsvReviewState(mapped).issues.length||dsTeamScoreCount(saved?.rows||[],mapped,target.mode)>DS_TEAM_MAX||ids.some(id=>otherIds.has(id)))return;
    const currentRoster=members();
    const payload=ids.map((id,i)=>({name:currentRoster.find(m=>m.id===id)?.display_name,points:rows[i].points}));
-   if(payload.some(r=>!r.name)){dsCsvStatus('Member roster changed. Review the file again.',true);return}
+   if(payload.some(r=>!r.name)){dsCsvStatus(team,'Member roster changed. Review the file again.',true);return}
    if(!confirm((target.mode==='replace'?'Replace the entire scoreboard with ':'Add or update ')+rows.length+' scores for Team '+target.team.toUpperCase()+' on '+target.date+'?'))return;
-   dsCsvBusy=true;save.disabled=true;$('ds-csv-preview').disabled=true;
+   upload.busy=true;save.disabled=true;dsCsvEl(team,'preview').disabled=true;
    try{
     await post({action:'ds_team',season_id:target.season,event_date:target.date,team:target.team,mode:target.mode,revision:saved?.revision??0,rows:payload,outcome,opponent});
-    $('ds-csv-file').value='';$('ds-csv-opponent').value='';resetDsCsv();$('ds-date').value=target.date;
+    dsCsvEl(team,'file').value='';dsCsvEl(team,'opponent').value='';resetDsCsv(team);$('ds-date').value=target.date;
     await dsTeamBoards();void loadDsArchive();void candidates();
-    dsCsvStatus('Saved '+rows.length+' scores for Team '+target.team.toUpperCase()+' · '+target.date+'.');
-   }catch(e){dsCsvStatus(e.message+' Review the CSV again before retrying.',true);save.disabled=true}
-   finally{dsCsvBusy=false;$('ds-csv-preview').disabled=false}
+    dsCsvStatus(team,'Saved '+rows.length+' scores for Team '+target.team.toUpperCase()+' · '+target.date+'.');
+   }catch(e){dsCsvStatus(team,e.message+' Review the CSV again before retrying.',true);save.disabled=true}
+   finally{upload.busy=false;dsCsvEl(team,'preview').disabled=false}
   };
-  root.append(save);dsCsvBusy=false;check();
- }catch(e){if(seq===dsCsvSequence)dsCsvStatus(e.message,true)}
- finally{dsCsvBusy=false;$('ds-csv-preview').disabled=false}
+  root.append(save);upload.busy=false;check();
+ }catch(e){if(seq===upload.sequence)dsCsvStatus(team,e.message,true)}
+ finally{upload.busy=false;dsCsvEl(team,'preview').disabled=false}
 }
 function downloadDsCsvTemplate(){
- const url=URL.createObjectURL(new Blob(['member_name,points,outcome,opponent\r\n'],{type:'text/csv;charset=utf-8'}));
+ const url=URL.createObjectURL(new Blob(['date,team,member_name,points,outcome,opponent\r\n'],{type:'text/csv;charset=utf-8'}));
  const a=document.createElement('a');a.href=url;a.download='utw-ds-results-template.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
 }
 async function saveManualDsTeam(){
  const date=$('ds-date').value,team=$('ds-manual-team').value,id=$('ds-manual-member').value;
  const points=parseDsScore($('ds-manual-points').value);
- if(!validDate(date)||!id||points===null){notice('Choose a DS date, member and valid score (e.g. 12.5M).',true);return}
+ if(!isDsFriday(date)||date>serverToday()||!id||points===null){notice('Choose a Friday DS date, member and valid score (e.g. 12.5M).',true);return}
  const m=byId(id);if(!m){notice('Member not found.',true);return}
  try{
   const q=new URLSearchParams({ds_teams:'1',date,season:state.season});
@@ -514,6 +525,7 @@ async function saveManualDsTeam(){
   const latest=await response.json();
   if(!response.ok)throw Error(latest.error||'Could not read current DS team');
   const current=(latest.teams||[]).find(x=>x.team===team);
+  if(dsTeamScoreCount(current?.rows||[],[{memberId:id}])>DS_TEAM_MAX)throw Error('Team '+team.toUpperCase()+' already has 30 players. Update an existing player or replace the scoreboard.');
   await post({action:'ds_team',season_id:state.season,event_date:date,team,
    mode:'append',revision:current?.revision??0,rows:[{name:m.display_name,points}]});
   $('ds-manual-points').value='';
@@ -521,12 +533,17 @@ async function saveManualDsTeam(){
   notice('Saved '+m.display_name+' on DS Team '+team.toUpperCase()+' with '+fmt(points)+' points.');
  }catch(e){notice(e.message,true)}
 }
+function openDsTeamCsv(team,date){
+ if(!['a','b'].includes(team))return;showTab('ds');
+ if(isDsFriday(date)){dsCsvEl(team,'date').value=date;resetDsCsv(team)}
+ $('ds-csv-team-'+team).scrollIntoView({block:'start',behavior:'smooth'});dsCsvEl(team,'file').focus({preventScroll:true});
+}
 function openDsTeamScanner(team){
  showTab('scanner');
  const type=$('ocr-type');if(!type)return;
  type.value='ds_team_'+team;type.dispatchEvent(new Event('change'));
- $('ocr-date').value=$('ds-date').value;
- $('ocr-progress').textContent='Scan or upload DS Team '+team.toUpperCase()+' rankings for '+$('ocr-date').value+'.';
+ $('ocr-date').value=isDsFriday($('ds-date').value)?$('ds-date').value:latestDsFriday(serverToday());
+ $('ocr-progress').textContent='Scan DS Team '+team.toUpperCase()+' rankings for '+$('ocr-date').value+'.';
 }
 const activeException=(id,source,date)=>state.data.exceptions.filter(x=>x.active&&x.member_id===id&&x.starts_on<=date&&x.ends_on>=date&&(x.scope==='all'||x.scope===source));
 const recentAwards=(id,date,source,slot)=>state.data.awards.filter(x=>(x.member_id===id||x.vip_member_id===id)&&x.train_date<=date&&x.train_date>=dateAdd(date,-7)&&isR4Train(x)===isR4Train({source,slot}));
@@ -1034,17 +1051,21 @@ function wire(){
  trainHistoryChecker=initTrainHistoryChecker({getMembers:members,getAliases:selectionAliases});
  const today=serverToday(),week=monday(today);
  state.trainStage=stageForDate(today);for(let stage=7;stage<=30;stage++){const range=stageRange(stage);$('train-stage').append(new Option('Stage '+stage+' · '+range.start+' to '+range.end,stage))}$('train-stage').value=String(state.trainStage);
- $('week').value=week;$('ds-date').value=today;$('train-date').value=today>='2026-12-07'?'2026-12-06':today;$('exception-start').value=today;$('exception-end').value=today;
+ $('week').value=week;$('ds-date').value=latestDsFriday(today);$('ds-date').max=latestDsFriday(today);$('train-date').value=today>='2026-12-07'?'2026-12-06':today;$('exception-start').value=today;$('exception-end').value=today;
  $('reload').addEventListener('click',()=>{load();document.dispatchEvent(new CustomEvent('utw-double-train-refresh'));});
  document.addEventListener('utw-double-train-saved',event=>{const d=event.detail?.date;if(validDate(d)){state.trainStage=stageForDate(d);$('train-stage').value=String(state.trainStage);}void load();});
  $('season').value='post-s5';$('season').addEventListener('change',load);
  $('season-report').addEventListener('click',async()=>{try{const response=await fetch('/api/r4-stats?report=1&season='+encodeURIComponent(state.season),{cache:'no-store'});const data=await response.json();if(!response.ok)throw Error(data.error||'Could not generate report');const columns=['member_name','vs_daily_total','vs_weekly_total','donations_total','recorded_vs_days','recorded_vs_weeks','trains_awarded'];const csv=[columns.join(','),...(data.rows||[]).map(row=>columns.map(k=>'\"'+String(row[k]??'').replaceAll('"','""')+'\"').join(','))].join('\r\n');const object=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=object;a.download='utw-season-report-'+state.season+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(object),1500);notice('Season report downloaded.')}catch(e){notice(e.message,true)}});
- $('week').addEventListener('change',()=>{if($('week').value<'2026-12-07')$('train-date').value=$('week').value;$('ds-date').value=$('week').value;load()});
+ $('week').addEventListener('change',()=>{if($('week').value<'2026-12-07')$('train-date').value=$('week').value;const friday=dateAdd($('week').value,4);$('ds-date').value=friday<=today?friday:latestDsFriday(today);load()});
  $('ds-date').addEventListener('change',()=>void dsTeamBoards());
- $('ds-csv-date').value=today;
- $('ds-csv-preview').addEventListener('click',()=>void previewDsCsv());
+ for(const team of ['a','b']){
+  dsCsvEl(team,'date').value=latestDsFriday(today);dsCsvEl(team,'date').max=latestDsFriday(today);
+  dsCsvEl(team,'preview').addEventListener('click',()=>void previewDsCsv(team));
+  for(const field of ['date','mode','outcome','opponent','file'])dsCsvEl(team,field).addEventListener('change',()=>resetDsCsv(team));
+  $('season').addEventListener('change',()=>resetDsCsv(team));
+ }
  $('ds-csv-template').addEventListener('click',downloadDsCsvTemplate);
- for(const id of ['ds-csv-date','ds-csv-team','ds-csv-mode','ds-csv-outcome','ds-csv-opponent','ds-csv-file','season'])$(id).addEventListener('change',resetDsCsv);
+ document.addEventListener('utw:open-ds-csv',e=>openDsTeamCsv(e.detail?.team,e.detail?.date));
  $('ds-archive-refresh').addEventListener('click',()=>void loadDsArchive());
  for(const id of ['ds-archive-from','ds-archive-to','ds-archive-team','ds-archive-player'])$(id).addEventListener('input',renderDsArchive);
  $('ds-archive-reset').addEventListener('click',()=>{for(const id of ['ds-archive-from','ds-archive-to','ds-archive-team','ds-archive-player'])$(id).value='';renderDsArchive()});

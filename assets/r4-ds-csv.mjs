@@ -1,6 +1,42 @@
 import {parseCsv} from './r4-csv-utils.mjs';
 import {normalizeIgn,levenshtein} from './r4-ocr-parser.mjs';
 const norm=v=>String(v??'').trim().replace(/\s+/g,' ').normalize('NFKC').toLowerCase();
+export const DS_TEAM_MAX=30;
+export function isDsFriday(date){
+ if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
+ const d=new Date(date+'T00:00:00Z');
+ return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===date&&d.getUTCDay()===5;
+}
+export function latestDsFriday(date){
+ const d=new Date(date+'T00:00:00Z');
+ if(!Number.isFinite(d.getTime()))return '';
+ d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+2)%7));
+ return d.toISOString().slice(0,10);
+}
+export function dsTeamScoreCount(existing,incoming,mode='append'){
+ const current=mode==='replace'?[]:existing||[];
+ return new Set([...current,...incoming].map(row=>row.member_id??row.memberId).filter(Boolean)).size;
+}
+const headerKey=s=>norm(s).replace(/[^a-z0-9]/g,'');
+export function parseDsCsvMatchMetadata(raw){
+ const {head,matrix}=parseCsv(raw),headers=head.map(headerKey);
+ const dateCol=headers.findIndex(h=>['date','eventdate','matchdate','reportdate','reportingdate','dsdate'].includes(h));
+ const teamCol=headers.findIndex(h=>['team','dsteam','teamname','teamid'].includes(h));
+ const dates=new Set(),teams=new Set();
+ for(const row of matrix){
+  const date=dateCol<0?'':String(row[dateCol]??'').trim();
+  if(date){if(!isDsFriday(date))throw Error('DS match date must be a Friday in YYYY-MM-DD format: '+date);dates.add(date)}
+  const team=teamCol<0?'':headerKey(row[teamCol]);
+  if(team){
+   if(['a','teama','dsteama'].includes(team))teams.add('a');
+   else if(['b','teamb','dsteamb'].includes(team))teams.add('b');
+   else throw Error('Invalid DS team. Use Team A or Team B.');
+  }
+ }
+ if(teams.size>1)throw Error('This CSV includes both teams. Upload Team A and Team B in separate files.');
+ if(dates.size>1)throw Error('Upload one Friday match date per CSV.');
+ return {date:[...dates][0]||null,team:[...teams][0]||null};
+}
 export function parseDsCsvOutcome(raw){
  const {head,matrix}=parseCsv(raw);
  const col=head.findIndex(h=>['outcome','result','winloss','winlose','matchresult'].includes(norm(h).replace(/[^a-z]/g,'')));
@@ -32,9 +68,11 @@ export function parseDsCsv(raw){
  const {head,matrix}=parseCsv(raw);
  const names=head.map(h=>norm(h).replace(/[ _-]+/g,''));
  const n=names.findIndex(h=>['membername','member','playername','player','ign','commander','commandername','name','nickname'].includes(h));
- const p=names.findIndex(h=>['points','score','scores','dsscore','dspoints','totalpoints','total','point'].includes(h));
+ // Prefer the explicit individual points column, never alliance/opponent totals.
+ const pointHeaders=['points','memberpoints','playerpoints','personalpoints','memberscore','playerscore','personalscore','dspoints','dsscore','score','scores','totalpoints','point','total'];
+ const p=pointHeaders.map(h=>names.indexOf(h)).find(i=>i>=0)??-1;
  if(n<0||p<0||n===p)throw Error('CSV needs member_name and points columns (or player and score).');
- if(matrix.length>200)throw Error('Upload at most 200 DS players per file.');
+ if(matrix.length<1||matrix.length>DS_TEAM_MAX)throw Error('Upload 1 to '+DS_TEAM_MAX+' players for one DS team per CSV.');
  const seen=new Set();
  return matrix.map((row,i)=>{
   const name=String(row[n]??'').trim().replace(/\s+/g,' ');
