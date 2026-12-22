@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
-import {authorizedAlliance,weeks} from './r4-planner.mjs';
-import {sessionUser} from '../lib/r4-auth.mjs';
+import {authorizedAlliance,authorizedReadAlliance,weeks} from './r4-planner.mjs';
+import {sessionUser,hasUtwReadOnly} from '../lib/r4-auth.mjs';
 import {GET as checksGET,POST as checksPOST} from '../lib/r4-checks.mjs';
 import {GET as rolesGET,POST as rolesPOST} from '../lib/r4-roles.mjs';
 import {scopeForTask,isFactionTask} from '../lib/r4-workspace.mjs';
@@ -44,7 +44,7 @@ export async function GET(request){
   const url=new URL(request.url);
   const alliance=requestedAlliance(url.searchParams.get('alliance'));
   if(!alliance)return json({error:'Invalid alliance'},400);
-  if(!await authorizedAlliance(request,alliance))return denied(request);
+  if(!await authorizedReadAlliance(request,alliance))return denied(request);
   const w=url.searchParams.get('week');
   if(!/^[0-9]$/.test(w)||Number(w)>=weeks.length)return json({error:'Invalid week.'},400);
   const week=Number(w);
@@ -79,6 +79,7 @@ export async function POST(request){
   if(!validKey(body.taskKey))return json({error:'Invalid checklist task.'},400);
   const scope=scopeForTask(alliance,body.taskKey,weeks);
   if(!scope)return json({error:'Invalid checklist scope'},400);
+  if(scope==='faction'&&hasUtwReadOnly(await sessionUser(request)))return json({error:'Shared faction discussion is read-only for this account'},403);
   const author=cleanText(body.author,40),message=cleanText(body.body,1200);
   if(!author||!message)return json({error:'Enter an in-game name and a comment (maximum 1200 characters).'},400);
   try{

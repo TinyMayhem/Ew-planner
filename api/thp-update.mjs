@@ -1,8 +1,8 @@
 import {filterExternalRoster} from '../assets/r4-active-members.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {validSession} from '../lib/buddies.mjs';
-import {authorizedAccess} from './r4-planner.mjs';
-import {sessionUser} from '../lib/r4-auth.mjs';
+import {authorizedAccess,authorizedReadAccess} from './r4-planner.mjs';
+import {sessionUser,hasUtwReadOnly} from '../lib/r4-auth.mjs';
 import {cleanThpSubmission,nameSuggestions,powerFromInput} from '../lib/thp-submission-utils.mjs';
 
 const HEADERS={'Cache-Control':'private, no-store, max-age=0','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex,nofollow'};
@@ -52,10 +52,10 @@ async function getRoster(){
  const ids=new Set(current.map(m=>String(m.source_member_id)));
  return {members:current,aliases:aliases.filter(a=>ids.has(String(a.source_member_id)))};
 }
-async function reviewAllowed(request){
- if(!await authorizedAccess(request))return false;
+async function reviewAllowed(request,read=false){
+ if(!await (read?authorizedReadAccess:authorizedAccess)(request))return false;
  const actor=await sessionUser(request);
- return actor&&['admin','r4'].includes(actor.role)?actor:false;
+ return actor&&(['admin','r4'].includes(actor.role)||(read&&hasUtwReadOnly(actor)))?actor:false;
 }
 function imageType(file,bytes){
  const type=String(file.type||'').toLowerCase();
@@ -88,7 +88,7 @@ async function deleteEvidence(path){
  }).catch(()=>{});
 }
 async function evidenceFor(request,id){
- const actor=await reviewAllowed(request);
+ const actor=await reviewAllowed(request,true);
  if(!actor)return json({error:'R4 sign-in required'},401);
  const rows=await list('utw_thp_submissions',{select:'evidence_path',id:'eq.'+id,limit:'1'});
  const path=rows?.[0]?.evidence_path;
@@ -106,7 +106,7 @@ export async function GET(request){
  const query=new URL(request.url).searchParams;
  try{
   if(query.has('review')){
-   const actor=await reviewAllowed(request);
+   const actor=await reviewAllowed(request,true);
    if(!actor)return json({error:'R4 sign-in required'},401);
    const columns='id,submitted_name,squad_type,squad_power,hero_power,measurement_date,evidence_path,member_note,status,submitted_at,reviewed_at,reviewed_by,review_note,approved_source_member_id,approved_member_name';
    const [pending,reviewed,roster,latest,squads]=await Promise.all([

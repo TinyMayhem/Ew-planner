@@ -2,8 +2,8 @@
 import {createHash,randomUUID,randomInt} from 'node:crypto';
 import doubleTrain from '../lib/double-train-rules.mjs';
 import {checklistGet,checklistPost} from '../lib/daily-checklist-handler.mjs';
-import {authorizedAccess} from './r4-planner.mjs';
-import {sessionUser} from '../lib/r4-auth.mjs';
+import {authorizedAccess,authorizedReadAccess} from './r4-planner.mjs';
+import {sessionUser,hasUtwReadOnly} from '../lib/r4-auth.mjs';
 import {GET as auditPage} from '../lib/r4-audit-page.mjs';
 import {GET as statsPage} from '../lib/r4-stats-page.mjs';
 import {GET as reportsPage} from '../lib/r4-reports-page.mjs';
@@ -225,7 +225,7 @@ export async function GET(request){
  if(view==='nicknames')return nicknamesPage(request);
  if(view==='polls')return pollsPage(request);
  if(view==='polls_api')return pollsGet(request);
- if(!await authorizedAccess(request))return json({error:'R4 sign-in required'},401);
+ if(!await authorizedReadAccess(request))return json({error:'R4 sign-in required'},401);
  const q=new URL(request.url).searchParams;
  try{
   if(q.get('duel_backup_status')==='1'){
@@ -261,7 +261,7 @@ export async function GET(request){
   }
   if(q.get('member_thp')==='1'){
    const actor=await sessionUser(request);
-   if(actor?.role==='von')return json({error:'UTW R4 access required'},403);
+   if(actor?.role==='von'&&!hasUtwReadOnly(actor))return json({error:'UTW R4 access required'},403);
    const at=q.get('date');
    if(!isoDate(at))return json({error:'Choose a valid THP measurement date'},400);
    // The selected date identifies only the measurement to edit, not the display cutoff.
@@ -301,7 +301,7 @@ export async function GET(request){
   }
   if(q.get('ds_no_shows')==='1'){
    const actor=await sessionUser(request);
-   if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
+   if(!actor||(actor.role==='von'&&!hasUtwReadOnly(actor)))return json({error:'UTW R4 access required'},403);
    const from=q.get('from'),to=q.get('to'),team=q.get('team');
    if((from&&!isoDate(from))||(to&&!isoDate(to))||(from&&to&&from>to)||(team&&!['a','b'].includes(team)))return json({error:'Invalid filters'},400);
    const filters={select:'member_id,event_date,team,status,note,updated_by,updated_at',order:'event_date.desc,team.asc,member_id.asc'};
@@ -313,7 +313,7 @@ export async function GET(request){
   }
   if(q.get('watchlist')==='1'){
    const actor=await sessionUser(request);
-   if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
+   if(!actor||(actor.role==='von'&&!hasUtwReadOnly(actor)))return json({error:'UTW R4 access required'},403);
    const today=new Date(Date.now()-7200000).toISOString().slice(0,10);
    const {from,to}=watchWindow(today);
    const target=q.has('donation')?Number(q.get('donation')):DEFAULT_DONATION_TARGET;
@@ -419,7 +419,7 @@ export async function GET(request){
   }
   if(q.get('ds_history')==='1'){
    const actor=await sessionUser(request);
-   if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
+   if(!actor||(actor.role==='von'&&!hasUtwReadOnly(actor)))return json({error:'UTW R4 access required'},403);
    const season=q.get('season')||'post-s5';
    if(!/^[a-z0-9-]{2,30}$/.test(season))return json({error:'Choose a valid season'},400);
    // Page through all saved records, not just the selected week.
@@ -442,7 +442,7 @@ export async function GET(request){
   if(q.get('ds_teams')==='1'){
    const at=q.get('date'),season=q.get('season')||'post-s5';
    const actor=await sessionUser(request);
-   if(!actor||actor.role==='von')return json({error:'UTW R4 access required'},403);
+   if(!actor||(actor.role==='von'&&!hasUtwReadOnly(actor)))return json({error:'UTW R4 access required'},403);
    if(!validDsDate(at)||!/^[a-z0-9-]{2,30}$/.test(season))return json({error:'Choose a Friday DS match date and season'},400);
    const [records,changes]=await Promise.all([
     list('utw_ds_team_rankings',{select:'id,season_id,event_date,team,rows,revision,updated_by,updated_at,outcome,opponent',
@@ -471,7 +471,7 @@ export async function GET(request){
    let scoreSourceNote='';
    const isSaveContest=q.get('double_train')==='1'&&q.get('save_contest')==='1';
    if(isSaveContest){
-    const actor=await sessionUser(request);if(actor?.role==='von')return json({error:'UTW R4 access required'},403);
+    const actor=await sessionUser(request);if(actor?.role==='von'&&!hasUtwReadOnly(actor))return json({error:'UTW R4 access required'},403);
     if(mode!=='vs'||date<doubleTrain.EFFECTIVE_DATE||doubleTrain.scheduleFor(date)!=='vs')return json({error:'Save Contest is a Sunday VS selection'},400);
     try{saveContest=await loadSaveContest({date,members,aliases});}catch(e){saveContest={standings:[],incomplete:[],missingDays:[2,3,4],sources:{},unmatched:[],warnings:['Daily contest data unavailable: '+e.message],week:monday};}
    }
@@ -559,10 +559,10 @@ export async function GET(request){
    const r4MemberIds=(q.get('double_train')==='1'||mode==='r4'||isTopDonationTrain(mode,slot))?[...utwR4Membership(members)]:[];
    const adviceInput={date,mode,slot,vipMode,members,aliases,legacy,awards,exceptions,scoreboard,scoreDate,dsEvent,rosterIds,rosterDate,vsRecordCounts,r4MemberIds};
    if(q.get('double_train')==='1'){
-    const actor=await sessionUser(request);if(actor?.role==='von')return json({error:'UTW R4 access required'},403);
+    const actor=await sessionUser(request);if(actor?.role==='von'&&!hasUtwReadOnly(actor))return json({error:'UTW R4 access required'},403);
     if(date<'2026-12-07')return json({error:'Use the historical calendar before cutover'},400);
     const data=await doubleTrainLedger();
-    return json({writable:process.env.VERCEL_ENV==='production',members:data.members,aliases:data.aliases,legacy:[],awards:data.history,exceptions:data.exceptions,scoreboard,scoreDate,scoreSourceNote,dsTeamReports,saveContest,rosterIds,rosterDate,vsRecordCounts,r4MemberIds:doubleTrain.R4_ROSTER.map(x=>x.memberId)});
+    return json({writable:!hasUtwReadOnly(actor)&&process.env.VERCEL_ENV==='production',members:data.members,aliases:data.aliases,legacy:[],awards:data.history,exceptions:data.exceptions,scoreboard,scoreDate,scoreSourceNote,dsTeamReports,saveContest,rosterIds,rosterDate,vsRecordCounts,r4MemberIds:doubleTrain.R4_ROSTER.map(x=>x.memberId)});
    }
    const advice=buildTrainAdvice({...adviceInput,dsTeam:mode==='ds'?dsTeam:null,
     dsTeamRows:mode==='ds'?dsTeamReports.find(r=>r.team===dsTeam)||null:null});
