@@ -1,5 +1,61 @@
 [
   {
+    "path": "bundled:s6-preseason-intro",
+    "title": "Tiny's Preseason Intro",
+    "tags": [
+      "Preseason",
+      "Map",
+      "Faction",
+      "Landmarks",
+      "Tiny"
+    ],
+    "description": "Season 6 map, factions, landmarks and what changes in the rainforest.",
+    "season": 6,
+    "type": "webp",
+    "size": 310334,
+    "url": "/assets/infographics/season-6/preseason-intro.webp",
+    "uploadedAt": "2026-12-23T21:26:00-07:00"
+  },
+  {
+    "path": "bundled:s6-buildings-upgrade-order",
+    "title": "Tiny 101: Buildings & Upgrade Order",
+    "tags": [
+      "Buildings",
+      "Spore Factory",
+      "Fungus Institute",
+      "Virus Resistance",
+      "Totems",
+      "Day 1",
+      "Tiny"
+    ],
+    "description": "Spore Factories, Fungus Institute, upgrade order and squad-specific Totems.",
+    "season": 6,
+    "type": "webp",
+    "size": 344514,
+    "url": "/assets/infographics/season-6/buildings-upgrade-order.webp",
+    "uploadedAt": "2026-12-23T21:26:00-07:00"
+  },
+  {
+    "path": "bundled:s6-resources-currencies",
+    "title": "New Resources & Currencies",
+    "tags": [
+      "Resources",
+      "Currencies",
+      "Mushrooms",
+      "Spore",
+      "War Merit",
+      "Fishing",
+      "Bait",
+      "Tiny"
+    ],
+    "description": "Rainforest Mushrooms, Spore, War Merit, Bait, fishing and seasonal resource flow.",
+    "season": 6,
+    "type": "webp",
+    "size": 391666,
+    "url": "/assets/infographics/season-6/resources-currencies.webp",
+    "uploadedAt": "2026-12-23T21:26:00-07:00"
+  },
+  {
     "path": "bundled:bounty-hunter-rotation-guide",
     "title": "Bounty Hunter Rotation Guide",
     "tags": [
