@@ -1,5 +1,29 @@
 [
   {
+    "path": "bundled:s6-launch-day-checklist",
+    "title": "Tiny’s Launch Day Checklist: Week 1 Day 1",
+    "tags": [
+      "Season 6",
+      "Preseason",
+      "Week 1",
+      "Day 1",
+      "Checklist",
+      "Assembly Point",
+      "Fungus Secrets",
+      "Engineer",
+      "First Blood",
+      "Fishing Grounds",
+      "War Merit",
+      "Tiny"
+    ],
+    "description": "Tiny's ten launch-day must-dos, priority order, seasonal buildings, profession reset, first-blood rewards, fishing, donations and common mistakes.",
+    "season": 6,
+    "type": "webp",
+    "size": 405210,
+    "url": "/assets/infographics/season-6/launch-day-checklist.webp",
+    "uploadedAt": "2026-12-24T00:30:00-07:00"
+  },
+  {
     "path": "bundled:s6-kimberly-awakening",
     "title": "Kimberly Awakening: Season 6 Hero Guide",
     "tags": [
