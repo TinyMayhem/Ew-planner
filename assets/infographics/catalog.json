@@ -1,5 +1,27 @@
 [
   {
+    "path": "bundled:s6-kimberly-awakening",
+    "title": "Kimberly Awakening: Season 6 Hero Guide",
+    "tags": [
+      "Kimberly",
+      "Awakening",
+      "Tank",
+      "Hero Awakening Trial",
+      "Global Expedition",
+      "Exclusive Weapon",
+      "Awakening Shards",
+      "Tiny",
+      "Week 1",
+      "Day 4"
+    ],
+    "description": "Unlock requirements, Priceless Resolve, awakening stars, shard totals, trial stages, Global Expedition and Tiny's upgrade tips.",
+    "season": 6,
+    "type": "webp",
+    "size": 332734,
+    "url": "/assets/infographics/season-6/kimberly-awakening.webp",
+    "uploadedAt": "2026-12-23T21:55:00-07:00"
+  },
+  {
     "path": "bundled:s6-preseason-intro",
     "title": "Tiny's Preseason Intro",
     "tags": [
