@@ -44,3 +44,24 @@ test('the March 2026 Vancouver change happens at exactly 10:00 UTC',()=>{
  assert.equal(before.time,'0159');assert.equal(before.offsetMinutes,-480);
  assert.equal(after.time,'0300');assert.equal(after.offsetMinutes,-420);
 });
+
+test('December 2026 correctly distinguishes Canadian permanent time and US standard time',()=>{
+ const result=convertTime('1200',new Date('2026-12-26T14:00:00Z'));
+ const expected={vancouver:['0700','PCT',-420],edmonton:['0800','ABT',-360],winnipeg:['0900','MBT',-300],losangeles:['0600','PST',-480],denver:['0700','MST',-420],chicago:['0800','CST',-360],newyork:['0900','EST',-300],toronto:['0900','EST',-300],london:['1400','GMT',0],berlin:['1500','CET',60],sydney:['0100','AEDT',660],auckland:['0300','NZDT',780]};
+ for(const [id,values] of Object.entries(expected)){const l=result.locations.find(l=>l.id===id);assert.deepEqual([l.time,l.code,l.offsetMinutes],values,id);}
+ assert.equal(announcement(result,['vancouver','losangeles']), '1200 ST | 0700 PCT | 0600 PST');
+});
+test('US spring and fall changes do not shift the three permanent Canadian time zones',()=>{
+ for(const [date,la,code] of [['2027-03-13','0600','PST'],['2027-03-14','0700','PDT'],['2027-11-06','0700','PDT'],['2027-11-07','0600','PST']]){
+  const result=convertTime('1200',new Date(date+'T18:00:00Z'));
+  const location=id=>result.locations.find(l=>l.id===id);
+  assert.deepEqual([location('losangeles').time,location('losangeles').code],[la,code]);
+  for(const [id,time,abbreviation] of [['vancouver','0700','PCT'],['edmonton','0800','ABT'],['winnipeg','0900','MBT']])assert.deepEqual([location(id).time,location(id).code],[time,abbreviation]);
+ }
+});
+test('the November 2026 permanent Alberta and Manitoba changes do not fall back',()=>{
+ const result=convertTime('0000',new Date('2026-11-02T14:00:00Z'));
+ assert.equal(result.locations.find(l=>l.id==='edmonton').time,'2000');
+ assert.equal(result.locations.find(l=>l.id==='winnipeg').time,'2100');
+ assert.equal(result.locations.find(l=>l.id==='losangeles').time,'1800');
+});
