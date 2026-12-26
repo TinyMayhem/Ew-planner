@@ -31,12 +31,36 @@ export const LOCATIONS=[
 {id:'perth',name:'Australia West · Perth',zone:'Australia/Perth',code:'AWST',group:'Oceania'},
 {id:'auckland',name:'New Zealand · Auckland',zone:'Pacific/Auckland',code:'NZ',group:'Oceania'}
 ];
-// B.C. kept UTC-7 permanently after the final spring-forward on March 8, 2026.
-// Use an explicit fixed offset so older Node/ICU time-zone databases cannot fall back.
-const BC_PERMANENT_TIME_START=Date.UTC(2026,2,8,10);
-function parts(date,zone){if(zone==='America/Vancouver' && date.getTime()>=BC_PERMANENT_TIME_START)zone='Etc/GMT+7';return Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date).filter(p=>p.type!=='literal').map(p=>[p.type,p.value]));}
+// Provincial permanent time rules, independent of the Node/ICU timezone database version.
+// https://news.gov.bc.ca/releases/2026AG0013-000209
+// https://www.alberta.ca/albertas-new-time-system-abt
+// https://gov.mb.ca/timechange/index.html
+const PERMANENT_TIME={
+ 'America/Vancouver':{start:Date.UTC(2026,2,8,10),zone:'Etc/GMT+7',code:'PCT'},
+ 'America/Edmonton':{start:Date.UTC(2026,10,1,8),zone:'Etc/GMT+6',code:'ABT'},
+ 'America/Winnipeg':{start:Date.UTC(2026,10,1,7),zone:'Etc/GMT+5',code:'MBT'}
+};
+const SEASONAL_CODES={
+ losangeles:{'-480':'PST','-420':'PDT'},
+ denver:{'-420':'MST','-360':'MDT'},
+ chicago:{'-360':'CST','-300':'CDT'},
+ newyork:{'-300':'EST','-240':'EDT'},
+ toronto:{'-300':'EST','-240':'EDT'},
+ halifax:{'-240':'AST','-180':'ADT'},
+ stjohns:{'-210':'NST','-150':'NDT'},
+ london:{'0':'GMT','60':'BST'},
+ berlin:{'60':'CET','120':'CEST'},
+ sydney:{'600':'AEST','660':'AEDT'},
+ auckland:{'720':'NZST','780':'NZDT'}
+};
+function locationCode(location,date,offsetMinutes){
+ const rule=PERMANENT_TIME[location.zone];
+ if(rule && date.getTime()>=rule.start)return rule.code;
+ return SEASONAL_CODES[location.id]?.[offsetMinutes]||location.code;
+}
+function parts(date,zone){const rule=PERMANENT_TIME[zone];if(rule && date.getTime()>=rule.start)zone=rule.zone;return Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date).filter(p=>p.type!=='literal').map(p=>[p.type,p.value]));}
 const dateString=p=>p.year+'-'+p.month+'-'+p.day;
 const dayNumber=p=>Date.UTC(Number(p.year),Number(p.month)-1,Number(p.day))/86400000;
 export function parseTime(raw){const text=String(raw||'').trim();let h,m;if(/^\d{1,2}:\d{2}$/.test(text)){[h,m]=text.split(':').map(Number);}else if(/^\d{1,4}$/.test(text)){const padded=text.length<=2?text.padStart(2,'0')+'00':text.padStart(4,'0');h=Number(padded.slice(0,2));m=Number(padded.slice(2));}else throw Error('Enter server time as 1200 or 12:00.');if(h>23||m>59)throw Error('Use a time from 0000 to 2359.');return {h,m,text:String(h).padStart(2,'0')+String(m).padStart(2,'0')};}
-export function convertTime(raw,now=new Date()){const time=parseTime(raw),server=parts(now,'America/Noronha');const instant=new Date(Date.UTC(Number(server.year),Number(server.month)-1,Number(server.day),time.h+2,time.m));return {serverDate:dateString(server),serverTime:time.text,locations:LOCATIONS.map(location=>{const p=parts(instant,location.zone),localUTC=Date.UTC(Number(p.year),Number(p.month)-1,Number(p.day),Number(p.hour),Number(p.minute));const offsetMinutes=(localUTC-instant.getTime())/60000;return {...location,time:p.hour+p.minute,date:dateString(p),dayShift:dayNumber(p)-dayNumber(server),offsetMinutes};})};}
+export function convertTime(raw,now=new Date()){const time=parseTime(raw),server=parts(now,'America/Noronha');const instant=new Date(Date.UTC(Number(server.year),Number(server.month)-1,Number(server.day),time.h+2,time.m));return {serverDate:dateString(server),serverTime:time.text,locations:LOCATIONS.map(location=>{const p=parts(instant,location.zone),localUTC=Date.UTC(Number(p.year),Number(p.month)-1,Number(p.day),Number(p.hour),Number(p.minute));const offsetMinutes=(localUTC-instant.getTime())/60000;return {...location,code:locationCode(location,instant,offsetMinutes),time:p.hour+p.minute,date:dateString(p),dayShift:dayNumber(p)-dayNumber(server),offsetMinutes};})};}
 export function announcement(data,selected){return [data.serverTime+' ST',...data.locations.filter(l=>selected.includes(l.id)).map(l=>l.time+' '+l.code+(l.dayShift?' ('+(l.dayShift>0?'+':'')+l.dayShift+' day)':''))].join(' | ');}
