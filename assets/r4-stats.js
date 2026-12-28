@@ -536,7 +536,13 @@ async function saveManualDsTeam(){
 function openDsTeamCsv(team,date){
  if(!['a','b'].includes(team))return;showTab('ds');
  if(isDsFriday(date)){dsCsvEl(team,'date').value=date;resetDsCsv(team)}
- $('ds-csv-team-'+team).scrollIntoView({block:'start',behavior:'smooth'});dsCsvEl(team,'file').focus({preventScroll:true});
+ // The workspace hides sibling DS cards; reveal the upload view before focusing its file input.
+ document.dispatchEvent(new CustomEvent('r4:focus',{detail:{focus:'ds-upload'}}));
+ const file=dsCsvEl(team,'file');
+ $('ds-csv-team-'+team).scrollIntoView({block:'start',behavior:'smooth'});
+ if(file.disabled||file.getAttribute('aria-disabled')==='true')return;
+ file.focus({preventScroll:true});
+ file.click();
 }
 function openDsTeamScanner(team){
  showTab('scanner');

@@ -160,3 +160,27 @@ test('the separate team reviewers read date from CSV and save the correct team a
  await ctx.preview('a');
  assert.match(elements['ds-csv-status-a'].textContent,/Use the separate Team B uploader/);
 });
+
+test('scoreboard CSV shortcuts reveal the upload workspace before opening the selected team picker',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ const source=readFileSync('assets/r4-stats.js','utf8');
+ const script=source.slice(source.indexOf('function openDsTeamCsv('),source.indexOf('function openDsTeamScanner('));
+ const calls=[],dates={a:{value:''},b:{value:''}},files={},panels={};
+ let visible=false,readOnly=false;
+ for(const team of ['a','b']){
+  panels[team]={scrollIntoView(){assert.ok(visible);calls.push('scroll:'+team)}};
+  files[team]={disabled:false,getAttribute:()=>readOnly?'true':null,focus(){assert.ok(visible);calls.push('focus:'+team)},click(){assert.ok(visible);calls.push('click:'+team)}};
+ }
+ const ctx={showTab(tab){assert.equal(tab,'ds');visible=false},isDsFriday,resetDsCsv:team=>calls.push('reset:'+team),
+  dsCsvEl:(team,field)=>field==='date'?dates[team]:files[team],$:id=>panels[id.slice(-1)],
+  CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail}},
+  document:{dispatchEvent(event){assert.equal(event.type,'r4:focus');assert.equal(event.detail.focus,'ds-upload');visible=true;calls.push('reveal')}}};
+ runInNewContext(script+'\nthis.open=openDsTeamCsv;',ctx);
+ for(const team of ['a','b']){
+  calls.length=0;ctx.open(team,'2026-12-25');
+  assert.equal(dates[team].value,'2026-12-25');
+  assert.deepEqual(calls,['reset:'+team,'reveal','scroll:'+team,'focus:'+team,'click:'+team]);
+ }
+ readOnly=true;calls.length=0;ctx.open('a','2026-12-25');
+ assert.deepEqual(calls,['reset:a','reveal','scroll:a']);
+});
