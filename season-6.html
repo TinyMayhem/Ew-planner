@@ -46,7 +46,7 @@
 <script src="/assets/season-6-mails.js"></script>
 <script>
 /* Guide images are shared with the existing infographic library. */
-const guides={
+let guides={
   "intro": {
     "title": "Tiny's Preseason Intro",
     "url": "/assets/infographics/season-6/preseason-intro.webp"
@@ -68,10 +68,11 @@ const guides={
     "url": "/assets/infographics/season-6/launch-day-checklist.webp"
   }
 };
-const infographicByDay={preseason:["intro","buildings","resources","launch"],1:["launch","intro","buildings","resources"],4:["kimberly"],5:["buildings","resources"],7:["resources"],8:["intro"],9:["buildings"],11:["resources","kimberly"],12:["intro"],18:["kimberly"],19:["resources"],22:["intro"],25:["buildings"],39:["buildings","resources"],52:["resources"]};
+let infographicByDay={preseason:["intro","buildings","resources","launch"],1:["launch","intro","buildings","resources"],4:["kimberly"],5:["buildings","resources"],7:["resources"],8:["intro"],9:["buildings"],11:["resources","kimberly"],12:["intro"],18:["kimberly"],19:["resources"],22:["intro"],25:["buildings"],39:["buildings","resources"],52:["resources"]};
 /* Set official YYYY-MM-DD date in Server Time once announced. Null means launch date TBD. */
 const seasonStartDate=null;
 const locales=S6_LOCALES;
+let weeklyMails=typeof S6_WEEKLY_MAILS!=='undefined'?S6_WEEKLY_MAILS:{};
 const $=id=>document.getElementById(id);
 const validLanguage=code=>Object.hasOwn(locales,code);
 function initialLanguage(){
@@ -163,8 +164,8 @@ function renderDetail(day){
   const guide=guides[key],title=locale().guides[key]||guide.title,
     card=makeEl('a','s6-guide-card');
   card.href=guide.url;card.target='_blank';card.rel='noopener noreferrer';
-  const img=makeEl('img');img.src=guide.url;img.alt=title;img.loading='lazy';img.decoding='async';
-  card.append(img,makeEl('b',null,title),makeEl('small',null,t('guideFull')));
+  if(/\.pdf(?:$|[&#])/i.test(guide.url)){card.append(makeEl('span','s6-muted','PDF'));}else{const img=makeEl('img');img.src=guide.url;img.alt=title;img.loading='lazy';img.decoding='async';card.append(img);}
+  card.append(makeEl('b',null,title),makeEl('small',null,t('guideFull')));
   $('guideList').append(card);
  }
 }
@@ -179,8 +180,45 @@ async function copyText(text){
  try{area.select();copied=document.execCommand('copy');}catch{}finally{area.remove();}
  return copied;
 }
+
+// Fetch published content on each page load. The bundled content remains an outage fallback.
+function normaliseCalendarContent(payload){
+ if(!payload?.ready||!Array.isArray(payload.mails)||!Array.isArray(payload.guides))throw Error('Invalid calendar content');
+ const mailGroups=Object.fromEntries(Array.from({length:8},(_,i)=>[i+1,[]]));
+ for(const row of payload.mails){
+  if(!Number.isInteger(row.week)||row.week<1||row.week>8||typeof row.id!=='string'||typeof row.title!=='string'||typeof row.body!=='string')throw Error('Invalid mail');
+  if(row.day!==null&&row.day!==0&&(!Number.isInteger(row.day)||Math.ceil(row.day/7)!==row.week))throw Error('Invalid mail day');
+  mailGroups[row.week].push({id:row.id,day:row.day===0?'preseason':row.day,title:row.title,body:row.body,translations:row.translations||{}});
+ }
+ const guideData=Object.create(null),dayLinks=Object.create(null);
+ for(const row of payload.guides){
+  if(typeof row.id!=='string'||typeof row.title!=='string'||typeof row.url!=='string'||!row.day_positions||Array.isArray(row.day_positions)||typeof row.day_positions!=='object')throw Error('Invalid guide');
+  const url=new URL(row.url,window.location.origin);
+  if(url.origin!==window.location.origin||!(url.pathname.startsWith('/assets/infographics/')||(url.pathname==='/api/infographics'&&url.searchParams.has('file'))))throw Error('Invalid guide URL');
+  guideData[row.id]={title:row.title,url:row.url};
+  for(const [day,position] of Object.entries(row.day_positions)){
+   const n=Number(day);
+   if(!Number.isInteger(n)||n<0||n>56||!Number.isInteger(position)||position<0)throw Error('Invalid guide day');
+   const key=n===0?'preseason':n;
+   (dayLinks[key]??=[]).push({id:row.id,position});
+  }
+ }
+ const guideLinks=Object.fromEntries(Object.entries(dayLinks).map(([day,items])=>[day,items.sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id)).map(item=>item.id)]));
+ return {mailGroups,guideData,guideLinks};
+}
+async function loadCalendarContent(){
+ try{
+  const response=await fetch('/api/infographics?calendar=1',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+  if(!response.ok)throw Error('Calendar content unavailable');
+  const next=normaliseCalendarContent(await response.json());
+  weeklyMails=next.mailGroups;guides=next.guideData;infographicByDay=next.guideLinks;
+  render();
+  if(openEventDay!==null&&$('detail').open)renderDetail(openEventDay);
+ }catch(error){console.warn('Season 6 calendar: using saved content.',error);}
+}
 function renderMails(){
- const mails=(typeof S6_WEEKLY_MAILS!=='undefined'&&S6_WEEKLY_MAILS[currentWeek+1])||[];
+ const mails=weeklyMails[currentWeek+1]||[];
+ const opened=new Set(Array.from($('mailList').querySelectorAll('details[open]'),item=>item.dataset.mailId));
  $('mailWeek').textContent=t('mailWeek',{week:currentWeek+1});
  $('mailList').replaceChildren();$('mailEmpty').hidden=mails.length>0;
  for(const mail of mails){
@@ -188,7 +226,7 @@ function renderMails(){
   const selected=variant?.title&&variant?.body?variant:mail;
   const isOriginal=selected===mail&&language!=='en';
   const label=mail.day==='preseason'?t('mailPreseason'):Number.isInteger(mail.day)?t('mailDay',{day:mail.day}):t('mailWeekly');
-  const details=makeEl('details','s6-mail');const summary=makeEl('summary');
+  const details=makeEl('details','s6-mail');details.dataset.mailId=mail.id;details.open=opened.has(mail.id);const summary=makeEl('summary');
   summary.append(makeEl('span','s6-n',label),makeEl('strong','s6-mail-title',selected.title));
   const body=makeEl('div','s6-mail-body');
   if(isOriginal)body.append(makeEl('p','s6-muted',t('mailOriginal')));
@@ -210,5 +248,5 @@ $('following').onclick=()=>{if(currentWeek<7){currentWeek++;render();}};
 $('close').onclick=()=>$('detail').close();
 $('detail').addEventListener('close',()=>{openEventDay=null;});
 $('detail').onclick=e=>{if(e.target===$('detail'))$('detail').close();};
-applyLanguage();render();
+applyLanguage();render();loadCalendarContent();
 </script></body></html>
