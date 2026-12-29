@@ -1,5 +1,27 @@
 [
   {
+    "path": "bundled:s6-war-merit-guide",
+    "title": "Season 6 War Merit Guide: Earn, Rank Up & Spend",
+    "tags": [
+      "Season 6",
+      "War Merit",
+      "Faction War Ranks",
+      "Fishing",
+      "Stranded Fish",
+      "Giant Crocodile",
+      "War Merit Shop",
+      "Purge Action",
+      "Beneath the Ruins",
+      "Tiny"
+    ],
+    "description": "Tiny's rainforest War Merit guide with earning methods, fish donations, crocodile Stranded Fish, faction ranks, shop priorities and daily checklist.",
+    "season": 6,
+    "type": "png",
+    "size": 2883448,
+    "url": "/assets/infographics/season-6/war-merit-guide.png",
+    "uploadedAt": "2026-12-29T08:42:00-08:00"
+  },
+  {
     "path": "bundled:s6-launch-day-checklist",
     "title": "Tiny’s Launch Day Checklist: Week 1 Day 1",
     "tags": [
