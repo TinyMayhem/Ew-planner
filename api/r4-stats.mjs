@@ -629,8 +629,8 @@ export async function GET(request){
      vsRecordCounts[observation.memberId]=(vsRecordCounts[observation.memberId]||0)+1;
     }
     if(mode==='never'){
-     // The latest VS report identifies who is currently eligible for selection.
-     rosterIds=Array.isArray(report.roster)?report.roster:[];
+     // The shared master directory identifies active candidates; VS remains the scoring source.
+     rosterIds=activeMembers(members).map(m=>m.id);
      rosterDate=report.rosterDate||null;
     }
    }
