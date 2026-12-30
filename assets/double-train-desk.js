@@ -20,14 +20,15 @@ const SCHEDULE=Object.freeze(['vs','ds','donations','never','r4','roulette','r4'
 const LABELS=Object.freeze({ds:'Desert Storm MVP',donations:'Top Donations',never:'Never Had a Train / R4 Vote',r4:'R4/5 Rotation',roulette:'Roulette',vs:'VS Rankings',save:'VS Save Contest',manual:'R4-approved alternative'});
 const shift=(date,n)=>new Date(Date.parse(date+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
 const day=date=>new Date(date+'T00:00:00Z').getUTCDay();
-const weekStart=date=>shift(date,-((day(date)+6)%7));
+// Train assignments run Sunday through Saturday; VS score records still start Monday.
+const weekStart=date=>shift(date,-day(date));
 // Use the existing 35-day calendar anchored at Stage 13, August 3, 2026.
 const calendarStart=date=>shift('2026-08-03',Math.floor((Date.parse(date+'T00:00:00Z')-Date.parse('2026-08-03T00:00:00Z'))/(35*86400000))*35);
 const calendarEnd=date=>shift(calendarStart(date),34);
 const serverToday=(now=new Date())=>new Date(now.getTime()-2*3600000).toISOString().slice(0,10);
 const isValidDate=date=>typeof date==='string'&&/^\d{4}-\d\d-\d\d$/.test(date)&&Number.isFinite(Date.parse(date+'T00:00:00Z'))&&new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date;
 function scheduleFor(date){if(!isValidDate(date))throw Error('Invalid server date');return date<EFFECTIVE_DATE?null:SCHEDULE[day(date)];}
-function sourceWeek(date,mode){return ['vs','save','donations'].includes(mode)?shift(weekStart(date),-7):null;}
+function sourceWeek(date,mode){return ['vs','save','donations','ds','roulette'].includes(mode)?shift(weekStart(date),-6):null;}
 const r4IdSet=new Set(R4_ROSTER.map(r=>r.memberId));
 const dateOf=r=>r.train_date??r.date;
 const conductorOf=r=>r.member_id??r.conductorId??null;
@@ -258,7 +259,7 @@ async function loadContext(){
 
 function contestReport(){
  if(connected)return context?.saveContest||null;
- return {...saveContestStandings(members.filter(m=>!leaderIds().has(m.id)).flatMap((m,i)=>[2,3,4].map(day=>({member_id:m.id,day_number:day,points:7200000+(day===2?(i===1?-1:1)*Math.floor((i+1)/2)*15000:0)})))),sources:{2:'Sample',3:'Sample',4:'Sample'},unmatched:[],warnings:[],week:t.weekStart(date())};
+ return {...saveContestStandings(members.filter(m=>!leaderIds().has(m.id)).flatMap((m,i)=>[2,3,4].map(day=>({member_id:m.id,day_number:day,points:7200000+(day===2?(i===1?-1:1)*Math.floor((i+1)/2)*15000:0)})))),sources:{2:'Sample',3:'Sample',4:'Sample'},unmatched:[],warnings:[],week:t.sourceWeek(date(),'save')};
 }
 function contestKey(report){return date()+'|'+JSON.stringify(report.standings.map(r=>[r.member_id,r.day2,r.day3,r.day4]));}
 function contestRanking(){
@@ -404,7 +405,7 @@ function renderQuickWeek(){
  controls.append(prev,el('strong',start+' to '+end),next);nav.append(controls);
  const days=el('div','','dt-week-days');
  for(let i=0;i<7;i++){
-  const d=t.shift(start,i),button=el('button',['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][i]+' '+d.slice(5),'dt-week-day');
+  const d=t.shift(start,i),button=el('button',['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][i]+' '+d.slice(5),'dt-week-day');
   button.type='button';button.disabled=busy||loading||d<t.EFFECTIVE_DATE;
   button.setAttribute('aria-pressed',String(d===date()));button.onclick=()=>selectDate(d);days.append(button);
  }
@@ -438,12 +439,12 @@ function render(){
 }
 async function assignWeek(){
  if(!live()||busy||loading)return;
- if(!confirm('Assign all open train seats for '+t.weekStart(date())+' using the previous completed week? Confirm candidates are available, in hive, and rank eligible. Existing trains will not be replaced.'))return;
+ if(!confirm('Assign all open train seats for '+t.weekStart(date())+' using the VS, donation and DS results from the completed score week ending the day before this Sunday? Confirm candidates are available, in hive, and rank eligible. Existing trains will not be replaced.'))return;
  const output=$('week-result');busy=true;render();output.textContent='Assigning weekly trains…';
  try{
   const result=await post({action:'assign_train_week',week:t.weekStart(date()),saveWeek:$('save-week').checked,vipSkips:skipIds()});
   await loadContext();
-  output.replaceChildren(el('p',result.assigned+' trains assigned. Scores: '+result.scoreWeek+'.'));
+  output.replaceChildren(el('p',result.assigned+' trains assigned for '+result.week+' to '+t.shift(result.week,6)+'. Score week: '+result.scoreWeek+' to '+t.shift(result.scoreWeek,5)+'.'));
   for(const item of result.pending||[])output.append(el('p',item.date+' · Train '+item.train_no+' pending: '+item.reason,'muted'));
   for(const item of result.issues||[])output.append(el('p',item,'muted'));
  }catch(e){output.textContent=e.message;}finally{busy=false;render();}
@@ -451,7 +452,7 @@ async function assignWeek(){
 if($('assign-week'))$('assign-week').onclick=assignWeek;
 document.addEventListener('r4:roster-changed',()=>{if(connected&&context)void loadContext();});
 let renderedWeek=null;
-function renderWeek(){const w=t.weekStart(date());if($('save-week')&&context&&renderedWeek!==w){renderedWeek=w;$('save-week').checked=history.some(a=>a.train_date===t.shift(w,6)&&/VS Save Contest/i.test(a.slot||''));}if($('assign-week'))$('assign-week').disabled=!live()||busy||loading;const box=$('week');box.replaceChildren();for(let i=0;i<7;i++){const d=t.shift(t.weekStart(date()),i);if(d<t.EFFECTIVE_DATE)continue;const card=el('article','','seat');card.append(el('h3',d+' · '+t.LABELS[t.scheduleFor(d)]));for(const n of [1,2]){const a=history.find(x=>x.train_date===d&&x.train_no===n);card.append(el('p',displayTime(n)+' · '+(a?name(a.member_id)+' / '+name(a.vip_member_id):'Pending Assignment'),'muted'));}const b=el('button','Plan date');b.disabled=busy||loading;b.onclick=async()=>{$('date').value=d;setupModes();status('');await loadContext();render();document.dispatchEvent(new CustomEvent('r4:focus',{detail:{focus:'train-assign'}}));};card.append(b);box.append(card);}}
+function renderWeek(){const w=t.weekStart(date());if($('save-week')&&context&&renderedWeek!==w){renderedWeek=w;$('save-week').checked=history.some(a=>a.train_date===w&&/VS Save Contest/i.test(a.slot||''));}if($('assign-week'))$('assign-week').disabled=!live()||busy||loading;const box=$('week');box.replaceChildren();for(let i=0;i<7;i++){const d=t.shift(t.weekStart(date()),i);if(d<t.EFFECTIVE_DATE)continue;const card=el('article','','seat');card.append(el('h3',d+' · '+t.LABELS[t.scheduleFor(d)]));for(const n of [1,2]){const a=history.find(x=>x.train_date===d&&x.train_no===n);card.append(el('p',displayTime(n)+' · '+(a?name(a.member_id)+' / '+name(a.vip_member_id):'Pending Assignment'),'muted'));}const b=el('button','Plan date');b.disabled=busy||loading;b.onclick=async()=>{$('date').value=d;setupModes();status('');await loadContext();render();document.dispatchEvent(new CustomEvent('r4:focus',{detail:{focus:'train-assign'}}));};card.append(b);box.append(card);}}
 function renderPublic(){const box=$('public');box.replaceChildren();const rows=history.map(a=>({...a,conductorName:name(a.member_id),vipName:name(a.vip_member_id)}));for(const s of t.calendarSlots(date(),rows,$('publicdate').value)){const card=el('article','','seat');card.append(el('h3','Train '+s.train_no+' · '+displayTime(s.train_no)),el('p',s.assignment?s.assignment.conductorName+' / '+s.assignment.vipName:'Pending Assignment','muted'));box.append(card);}}
 // History is already merged across legacy calendars and current awards by the API.
 // Display only recorded seats through today (or an earlier selected date), not future bookings.

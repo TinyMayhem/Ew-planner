@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {qualifiedRoulette,planTrainWeek} from '../lib/weekly-train-plan.mjs';
 import train from '../lib/double-train-rules.mjs';
-const week='2027-01-04';
+const week='2026-12-27';
 const members=Array.from({length:60},(_,i)=>({id:'m'+i,display_name:'Member '+i,rank:i>=49?4:3,train_benched:i===0}));
 const ranking=members.map((m,i)=>({member_id:m.id,points:1e8-i*1000}));
 const r4Ids=new Set(members.filter(m=>m.rank===4).map(m=>m.id));
@@ -25,4 +25,25 @@ test('existing pairs not overwritten, absent roulette qualifiers left pending',(
 test('save contest uses ranked distance order and absent data leaves both VS trains open',()=>{
  const result=planTrainWeek({...args,saveWeek:true,saveContest:{missingDays:[2],standings:[]}});
  assert.equal(result.pending.filter(p=>p.mode==='save').length,2);
+});
+
+test('Sunday–Saturday assignment boundary and score week dates match game cycle',()=>{
+ assert.equal(train.weekStart('2026-12-27'),'2026-12-27');
+ assert.equal(train.weekStart('2027-01-02'),'2026-12-27');
+ assert.equal(train.weekStart('2027-01-03'),'2027-01-03');
+ for(const mode of ['vs','save','donations','ds','roulette']){
+  assert.equal(train.sourceWeek('2026-12-27',mode),'2026-12-21');
+  assert.equal(train.sourceWeek('2027-01-03',mode),'2026-12-28');
+ }
+ assert.equal(train.sourceWeek('2027-01-01','roulette'),'2026-12-21');
+ assert.equal(train.shift(train.sourceWeek('2027-01-03','vs'),5),'2027-01-02');
+ const result=planTrainWeek(args);assert.equal(result.week,'2026-12-27');assert.equal(result.end,'2027-01-02');
+ assert.equal(result.added.filter(r=>r.train_date==='2026-12-27'&&r.source==='vs').length,2);
+ assert.throws(()=>planTrainWeek({...args,week:'2026-12-28'}),/Sunday/);
+});
+test('Saturday and the preceding Sunday share weekly cooldown, next Sunday resets it',()=>{
+ const award={id:'prior',train_date:'2026-12-27',train_no:1,source:'vs',member_id:'m1',vip_member_id:'m2'};
+ const options={id:'m1',role:'conductor',mode:'vs',members,history:[award],exceptions:[],r4Ids};
+ assert.ok(train.eligibility({...options,date:'2027-01-02'}).some(s=>s.includes('server week')));
+ assert.ok(!train.eligibility({...options,date:'2027-01-03'}).some(s=>s.includes('server week')));
 });

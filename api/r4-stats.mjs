@@ -74,7 +74,7 @@ async function doubleTrainLedger(){
 }
 
 async function loadSaveContest({date,members,aliases}){
- const monday=dateAdd(weekStart(date),-7);
+ const monday=doubleTrain.sourceWeek(date,'save');
  const data=await utwSaveDaily({reportWeek:monday,members,aliases});
  const rows=[...data.rows],sources={...data.sources};
  const aliasLookup=new Map(aliases.map(a=>[a.alias_key,a.member_id]));
@@ -141,7 +141,7 @@ async function writeDoubleTrain(request,body){
  if(id&&(!previous||previous.train_date!==date||trainNoOf(previous)!==no||previous.member_id!==body.previous_conductor||previous.vip_member_id!==body.previous_vip))return json({error:'Assignment changed. Refresh and try again.'},409);
  if(op==='delete'&&!previous)return json({error:'Select an existing train'},400);
  if(op==='save'){
-  if(mode==='roulette'){const q=new Set(await rouletteQualifiers(dateAdd(weekStart(date),-7),data.members,data.aliases));if(!q.has(body.member_id)||!q.has(body.vip_member_id))return json({error:'Both roulette winners must meet the previous week’s VS minimums'},409);}
+  if(mode==='roulette'){const q=new Set(await rouletteQualifiers(doubleTrain.sourceWeek(date,'roulette'),data.members,data.aliases));if(!q.has(body.member_id)||!q.has(body.vip_member_id))return json({error:'Both roulette winners must meet the previous week’s VS minimums'},409);}
   if(!uuid(body.member_id)||!uuid(body.vip_member_id)||!body.confirmed_hive_rank)return json({error:'Confirm both members are in the hive, rank eligible and available before saving'},400);
   const issues=doubleTrain.validateAssignment({assignment:{id,train_date:date,train_no:no,source:mode,member_id:body.member_id,vip_member_id:body.vip_member_id},members:data.members,history:data.history,exceptions:data.exceptions,r4Ids:doubleLeadershipIds(data.members)});
   if(issues.length)return json({error:issues.join(' · ')},409);
@@ -158,7 +158,7 @@ async function spinDoubleTrain(request,body){
  const ids=value=>Array.isArray(value)?[...new Set(value.filter(uuid))].slice(0,1000):[];
  const previous=body.previousWinner||null,reason=clean(body.reason,200);
  if(previous&&(!uuid(previous)||!reason))return json({error:'A redraw needs a reason'},400);
- const qualifiers=new Set(await rouletteQualifiers(dateAdd(weekStart(date),-7),data.members,data.aliases));
+ const qualifiers=new Set(await rouletteQualifiers(doubleTrain.sourceWeek(date,'roulette'),data.members,data.aliases));
  const allowed=doubleTrain.roulettePool({kind:body.kind==='custom'?'custom':'all',selectedIds:ids(body.selectedIds),typedNames:Array.isArray(body.typedNames)?body.typedNames.filter(x=>typeof x==='string').slice(0,1000):[],resolve:doubleTrain.makeNameResolver(data.members,data.aliases),role,date,members:data.members,history:data.history,exceptions:data.exceptions,r4Ids:doubleLeadershipIds(data.members),reserved:ids(body.reserved),excluded:[...ids(body.excluded),...data.members.filter(m=>!qualifiers.has(m.id)).map(m=>m.id),...(previous?[previous]:[])],vipSkips:ids(body.vipSkips)});
  if(!allowed.eligible.length)return json({error:'No eligible entrants. Leave the seat pending.'},409);
  const winner=doubleTrain.drawWinner({eligible:allowed.eligible,randomIndex:randomInt});
@@ -189,14 +189,13 @@ async function rouletteQualifiers(week,members,aliases,weekly=null){
 async function assignTrainWeek(request,body){
  const actor=await sessionUser(request);if(!actor||actor.role==='von'||hasUtwReadOnly(actor))return json({error:'UTW R4 access required'},403);
  const week=body.week;
- if(!isMonday(week)||week<doubleTrain.EFFECTIVE_DATE||week<weekStart(dsToday())||week>dateAdd(weekStart(dsToday()),7)||typeof body.saveWeek!=='boolean')return json({error:'Choose the current or upcoming server week'},400);
- const data=await doubleTrainLedger(),previous=dateAdd(week,-7);
- if(previous>=weekStart(dsToday()))return json({error:'The previous server week must be complete before assigning this week'},400);
+ if(!isoDate(week)||doubleTrain.weekStart(week)!==week||week<doubleTrain.EFFECTIVE_DATE||week!==doubleTrain.weekStart(dsToday())||typeof body.saveWeek!=='boolean')return json({error:'Choose the current Sunday–Saturday server week. The upcoming week becomes assignable at Sunday reset.'},400);
+ const data=await doubleTrainLedger(),previous=doubleTrain.sourceWeek(week,'vs');
  const {members,aliases,history,exceptions}=data;
  const [ranking,donations,teams,saveContest]=await Promise.all([
   previousScores('vs',previous,members,aliases),previousScores('donations',previous,members,aliases),
   list('utw_ds_team_rankings',{select:'event_date,team,rows',and:'(event_date.gte.'+previous+',event_date.lte.'+dateAdd(week,-1)+')',order:'event_date.desc,updated_at.desc',limit:'60'}),
-  body.saveWeek?loadSaveContest({date:dateAdd(week,6),members,aliases}):null
+  body.saveWeek?loadSaveContest({date:week,members,aliases}):null
  ]);
  if(saveContest&&!saveContest.missingDays.length&&!saveContest.tieOrder&&saveContest.standings.some((r,i)=>i&&r.distance===saveContest.standings[i-1].distance)){const order=rouletteSaveTies(saveContest.standings,randomInt).map(r=>r.member_id);await recordAudit(request,'vs_save_tie_roulette',{week:saveContest.week,fingerprint:saveContest.fingerprint,order,method:'equal-chance random selection',target:21600000},false);saveContest.tieOrder=await savedContestTieOrder(saveContest.week,saveContest.fingerprint,saveContest.standings);}
  const rouletteIds=await rouletteQualifiers(previous,members,aliases,ranking);
@@ -551,12 +550,12 @@ export async function GET(request){
    if(isSaveContest){
     const actor=await sessionUser(request);if(actor?.role==='von'&&!hasUtwReadOnly(actor))return json({error:'UTW R4 access required'},403);
     if(mode!=='vs'||date<doubleTrain.EFFECTIVE_DATE||doubleTrain.scheduleFor(date)!=='vs')return json({error:'Save Contest is a Sunday VS selection'},400);
-    try{saveContest=await loadSaveContest({date,members,aliases});}catch(e){saveContest={standings:[],incomplete:[],missingDays:[2,3,4],sources:{},unmatched:[],warnings:['Daily contest data unavailable: '+e.message],week:monday};}
+    try{saveContest=await loadSaveContest({date,members,aliases});}catch(e){saveContest={standings:[],incomplete:[],missingDays:[2,3,4],sources:{},unmatched:[],warnings:['Daily contest data unavailable: '+e.message],week:doubleTrain.sourceWeek(date,'save')};}
    }
    if(!isSaveContest&&(mode==='vs'||mode==='donations')){
     const metric=mode==='vs'?'vs_weekly':'donations_weekly';
     const saturdayVs=mode==='vs'&&new Date(date+'T00:00:00Z').getUTCDay()===6;
-    const reportWeek=(saturdayVs&&q.get('double_train')!=='1')?monday:dateAdd(monday,-7);
+    const reportWeek=q.get('double_train')==='1'?doubleTrain.sourceWeek(date,mode):saturdayVs?monday:dateAdd(monday,-7);
     // Alliance Duel is now the primary source. R4 uploads are historical fallback only.
     if(utwConfigured()){
      try{
@@ -594,8 +593,8 @@ export async function GET(request){
     // New schedule: only the completed server week before the train's week.
     // Pre-cutover historical scheduler keeps its original lookback.
     const strict=date>=doubleTrain.EFFECTIVE_DATE;
-    const from=strict?dateAdd(monday,-7):dateAdd(date,-14);
-    const through=strict?dateAdd(monday,-1):date;
+    const from=strict?doubleTrain.sourceWeek(date,'ds'):dateAdd(date,-14);
+    const through=strict?dateAdd(from,5):date;
     const dateFilter={and:'(event_date.gte.'+from+',event_date.lte.'+through+')'};
     const [podium,teams]=await Promise.all([
      list('utw_stat_ds',{select:'event_date,first_member,second_member,third_member',...dateFilter,order:'event_date.desc,created_at.desc',limit:'30'}),
@@ -640,7 +639,7 @@ export async function GET(request){
     const actor=await sessionUser(request);if(actor?.role==='von'&&!hasUtwReadOnly(actor))return json({error:'UTW R4 access required'},403);
     if(date<'2026-12-07')return json({error:'Use the historical calendar before cutover'},400);
     const data=await doubleTrainLedger();
-    return json({writable:!hasUtwReadOnly(actor)&&process.env.VERCEL_ENV==='production',members:actor?.role==='von'?data.members.map(({train_benched,deleted_at,train_leader,rank,...m})=>m):data.members,aliases:data.aliases,legacy:[],awards:data.history,exceptions:data.exceptions,scoreboard,scoreDate,scoreSourceNote,dsTeamReports,saveContest,rosterIds,rosterDate,vsRecordCounts,rouletteIds:doubleTrain.scheduleFor(date)==='roulette'?await rouletteQualifiers(dateAdd(weekStart(date),-7),data.members,data.aliases):undefined,r4MemberIds:[...doubleLeadershipIds(data.members)]});
+    return json({writable:!hasUtwReadOnly(actor)&&process.env.VERCEL_ENV==='production',members:actor?.role==='von'?data.members.map(({train_benched,deleted_at,train_leader,rank,...m})=>m):data.members,aliases:data.aliases,legacy:[],awards:data.history,exceptions:data.exceptions,scoreboard,scoreDate,scoreSourceNote,dsTeamReports,saveContest,rosterIds,rosterDate,vsRecordCounts,rouletteIds:doubleTrain.scheduleFor(date)==='roulette'?await rouletteQualifiers(doubleTrain.sourceWeek(date,'roulette'),data.members,data.aliases):undefined,r4MemberIds:[...doubleLeadershipIds(data.members)]});
    }
    const advice=buildTrainAdvice({...adviceInput,dsTeam:mode==='ds'?dsTeam:null,
     dsTeamRows:mode==='ds'?dsTeamReports.find(r=>r.team===dsTeam)||null:null});
