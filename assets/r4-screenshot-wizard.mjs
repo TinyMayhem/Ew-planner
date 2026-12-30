@@ -366,6 +366,13 @@ export function initScreenshotWizard({getMembers,getAliases,getSeason,reload,sub
    let res;
    if(metric.startsWith('ds_team_')){
      const team=metric.endsWith('_a')?'a':'b';
+     const fresh=payload.rows.filter(r=>matchRoster(r.name,getMembers(),getAliases()).type!=='exact');
+     if(fresh.length){
+      if(!confirm('Add these verified new players to the shared UTW roster? Check for nicknames before confirming: '+fresh.map(r=>r.name).join(', ')))throw Error('Match existing names or confirm new members before saving.');
+      await submit({action:'create_members',members:fresh.map(r=>({name:r.name,aliases:[]}))});
+      await reload();
+     }
+
      const check=await fetch('/api/r4-stats?ds_teams=1&season='+encodeURIComponent(getSeason())+'&date='+encodeURIComponent(period),{credentials:'same-origin',cache:'no-store'});
      const prior=await check.json();
      if(!check.ok)throw Error(prior.error||'Could not check existing DS Team results');
@@ -393,3 +400,4 @@ export function initScreenshotWizard({getMembers,getAliases,getSeason,reload,sub
  };
  history();
 }
+

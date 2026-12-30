@@ -1,4 +1,4 @@
-import {readThpFile,parsedThpRows,isRealDate} from './r4-thp-import.mjs';
+import {readThpFile,parsedThpRows,isRealDate} from './r4-thp-import.mjs?v=20261229-shared-roster';
 import {orderThpPeople} from './r4-thp-order.mjs';
 
 (()=>{
@@ -138,7 +138,7 @@ async function refreshSnapshot(){
 async function refreshRoster(){
  const week=$('week')?.value;
  if(!week)return;
- const result=await requestJson('/api/r4-stats?duel_scores=1&active_roster=1&week='+encodeURIComponent(week));
+ const result=await requestJson('/api/r4-stats?shared_thp_roster=1');
  state.roster=Array.isArray(result.roster)?result.roster:[];
  state.source=result.source||'Alliance Duel';
  sourceRoster.clear();
@@ -198,6 +198,17 @@ function renderFiles(){
     selector.value=file.overrides.get(problem.line)||'';
     selector.addEventListener('change',()=>{file.overrides.set(problem.line,selector.value);renderFiles()});
     line.append(selector);
+    if(problem.name&&problem.name!=='(blank)'&&problem.reason.includes('No matching')){
+     const add=text('button','Add new member','stat-button');add.type='button';
+     add.onclick=async()=>{
+      if(!confirm('Add '+problem.name+' as a new active UTW member? If it is a nickname, choose the existing member instead.'))return;
+      add.disabled=true;
+      try{
+       await requestJson('/api/r4-stats',{action:'create_members',members:[{name:problem.name,aliases:[]}]});
+       await refreshRoster();renderFiles();renderMembers();
+      }catch(e){status.textContent=e.message;add.disabled=false}
+     };line.append(add);
+    }
    }
    card.append(line);
   }

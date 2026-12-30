@@ -66,6 +66,19 @@ async function change(operation,payload){
  }catch(e){if(/changed since/i.test(e.message))await openPoll(p.id).catch(()=>{});throw e}
  finally{store.busy=false}
 }
+async function createSharedMember(name){
+ const result=await api('/api/r4-stats',{action:'create_members',members:[{name,aliases:[]}]});
+ const member=result.members[0];await reload();return member;
+}
+async function includeInOpenPoll(id){
+ if(store.busy)throw Error('Wait for the current save');
+ const p=store.current.poll;store.busy=true;
+ try{
+  await post({action:'change',poll_id:p.id,revision:p.revision,operation:'eligibility',payload:{mode:'add',member_id:id}});
+  store.current=await api('/api/r4-polls?poll='+encodeURIComponent(p.id));
+  drawPoll();
+ }finally{store.busy=false}
+}
 function listNames(target,names){
  const out=$(target);out.replaceChildren();
  if(!names.length){out.append(node('p','No members','stat-muted'));return}
@@ -193,6 +206,15 @@ function attendanceMatchRow(name,memberId=''){
  confirmButton.onclick=()=>{if(store.busy||!selectableMembers().some(m=>m.id===select.value))return;store.attendanceMatches.set(name,select.value);drawAttendance()};
  select.onchange=()=>{confirmButton.disabled=!select.value||store.busy};search.oninput=fill;
  const actions=node('div',null,'poll-actions');actions.append(confirmButton);
+ if(!memberId){
+  const add=node('button','Add new member','stat-button');add.type='button';
+  add.onclick=async()=>{
+   if(store.busy||!confirm('Add '+name+' to the shared UTW member directory?'))return;
+   add.disabled=true;
+   try{const member=await createSharedMember(name);store.attendanceMatches.set(name,member.id);drawAttendance()}
+   catch(e){msg(e.message,true);add.disabled=false}
+  };actions.append(add);
+ }
  if(memberId){const undo=node('button','Clear match','stat-button');undo.type='button';undo.disabled=store.busy;undo.onclick=()=>{if(store.busy)return;store.attendanceMatches.delete(name);drawAttendance()};actions.append(undo)}
  body.append(hint,searchLabel,selectLabel,actions);details.append(body);fill();return details;
 }
@@ -268,10 +290,17 @@ function drawPreview(){
   inputLabel.append(input);
   const memberLabel=node('label','Confirm member (closest matches first)');
   const select=node('select');select.append(new Option('Choose member (required)',''));
-  const eligible=active.map(m=>({id:m.id,display_name:nameOf(m.id)||m.name}));
+  const eligible=selectableMembers();
   const ranked=rankPollMemberMatches(item.name,eligible,selectableAliases());
   for(const m of ranked)select.append(new Option(m.name,m.id));
-  select.value=item.member_id||'';select.onchange=()=>{item.member_id=select.value;item.confidence='confirmed';drawPreview()};
+  select.value=item.member_id||'';select.onchange=async()=>{
+   const id=select.value;if(!id){item.member_id='';drawPreview();return}
+   if(!allowed.has(id)){
+    if(!confirm('Include '+nameOf(id)+' in this poll roster?')){select.value='';return}
+    try{await includeInOpenPoll(id)}catch(e){msg(e.message,true);drawPreview();return}
+   }
+   item.member_id=id;item.confidence='confirmed';drawPreview();
+  };
   memberLabel.append(select);
   const status=node('div',null,'poll-review-indicator');
   const best=ranked[0];
@@ -281,6 +310,18 @@ function drawPreview(){
   opts.value=item.response;opts.onchange=()=>{item.response=opts.value};
   const del=node('button','Remove','stat-button');del.type='button';del.onclick=()=>{item.deleted=true;drawPreview()};
   const actions=node('div',null);actions.append(status,opts,del);
+  if(!item.member_id&&item.name&&store.current.poll.status!=='finalized'){
+   const add=node('button','Add new member','stat-button');add.type='button';
+   add.onclick=async()=>{
+    if(store.busy||!confirm('Add '+item.name+' to the shared UTW roster and this poll? Use the existing member selector for nicknames.'))return;
+    add.disabled=true;
+    try{
+     const member=await createSharedMember(item.name);
+     await includeInOpenPoll(member.id);
+     item.member_id=member.id;item.confidence='confirmed';drawPreview();
+    }catch(e){msg(e.message,true);add.disabled=false}
+   };actions.append(add);
+  }
   row.append(inputLabel,memberLabel,actions);root.append(row);
  }
  if(!root.childElementCount)root.append(node('p','No rows left. Add a name or discard this preview.','stat-muted'));
@@ -525,3 +566,4 @@ function init(){
  reload().then(()=>{msg('Poll Tracker ready. Create a poll or open an existing one.');if(location.hash==='#reports'){$('poll-report-section').scrollIntoView();drawReport()}}).catch(e=>msg(e.message,true));
 }
 init();
+

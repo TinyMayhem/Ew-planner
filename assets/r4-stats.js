@@ -3,7 +3,7 @@ import {csvForReport,guessColumn,targetFromCsvDate,validTarget,rowsFromCsv,isRea
 import {archivedWeeks,vsWeekSlots,vsLeaderboard,vsMissingDaily,weekOf,scoreFlag} from './r4-vs-archive.mjs';
 import {stageForDate,stageRange,trainWarnings,isR4Train,addDays as trainAddDays} from './r4-train-rules.mjs';
 import {trainLabelForDate} from './r4-train-schedule.mjs';
-import {initScreenshotWizard} from './r4-screenshot-wizard.mjs?version=20261220-ds-fridays';
+import {initScreenshotWizard} from './r4-screenshot-wizard.mjs?version=20261229-shared-roster';
 import {initConductorSearch} from './r4-conductor-search.mjs';
 import {initTrainHistoryChecker} from './r4-train-history-checker.mjs';
 import {parseDsCsv,parseDsCsvOutcome,parseDsCsvOpponent,matchDsCsvRows,rankDsCsvMatches,dsCsvReviewState,DS_TEAM_MAX,isDsFriday,latestDsFriday,dsTeamScoreCount,parseDsCsvMatchMetadata} from './r4-ds-csv.mjs?v=20261220-fridays';
@@ -471,7 +471,21 @@ async function previewDsCsv(team){
      for(const m of rankDsCsvMatches(row.name,roster,aliases()))select.append(new Option(m.name,m.id));
      select.value=row.memberId||'';
      select.onchange=()=>{row.memberId=select.value||null;row.matchType=select.value?'confirmed':'unmatched';check()};
-     label.append(select);line.append(text('span',reason,'stat-flag blocked'),label);review.append(line);
+     label.append(select);line.append(text('span',reason,'stat-flag blocked'),label);
+     if(!row.memberId){
+      const add=text('button','Add new member','stat-button');add.type='button';
+      add.onclick=async()=>{
+       if(upload.busy||!confirm('Add '+row.name+' as a new active UTW member? Choose the existing member instead if this is a nickname.'))return;
+       upload.busy=true;check();
+       try{
+        const created=await post({action:'create_members',members:[{name:row.name,aliases:[]}]});
+        const member=created.members[0];state.data.members.push(member);roster.push(member);
+        row.memberId=member.id;row.matchType='confirmed';
+       }catch(e){upload.busy=false;check();dsCsvStatus(team,e.message,true);return}
+       upload.busy=false;check();
+      };line.append(add);
+     }
+     review.append(line);
     }
    }
    if(result.matched.length){
@@ -1138,3 +1152,4 @@ function wire(){
 }
 wire();
 })();
+

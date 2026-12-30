@@ -92,9 +92,11 @@ export function parsedThpRows(fileData,sourceRoster){
  if(nameCol===thpCol)return {rows:[],unmatched:[],error:'Choose separate Name and THP columns'};
  const lookup=new Map(),conflicts=new Set();
  for(const member of sourceRoster){
-  const key=String(member.name).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+  for(const label of [member.name,...(member.aliases||[])]){
+  const key=String(label).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
   if(lookup.has(key)&&lookup.get(key).id!==member.id)conflicts.add(key);
   lookup.set(key,member);
+  }
  }
  for(const key of conflicts)lookup.delete(key);
  const matched=[],unmatched=[],used=new Set();

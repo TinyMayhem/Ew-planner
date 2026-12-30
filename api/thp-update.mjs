@@ -1,4 +1,4 @@
-import {filterExternalRoster} from '../assets/r4-active-members.mjs';
+import {sharedThpRoster} from '../lib/shared-roster.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {validSession} from '../lib/buddies.mjs';
 import {authorizedAccess,authorizedReadAccess} from './r4-planner.mjs';
@@ -41,16 +41,17 @@ async function limited(request,action,limit){
  if(!Number.isInteger(count)||count>limit)throw Error('Too many attempts. Try again in 15 minutes.');
 }
 async function getRoster(){
- const [members,aliases,directory,deskAliases]=await Promise.all([
+ const [members,aliases,directory,deskAliases,history,squads]=await Promise.all([
   list('utw_duel_backup_members',{select:'source_member_id,name',order:'name.asc',limit:'1000'}),
   list('utw_duel_backup_aliases',{select:'source_member_id,alias',limit:'5000'}),
   list('utw_stat_members',{select:'id,display_name,archived_at',limit:'1000'}),
-  list('utw_stat_aliases',{select:'alias_key,alias,member_id',limit:'5000'})
+  list('utw_stat_aliases',{select:'alias_key,alias,member_id',limit:'5000'}),
+  db('rpc/utw_r4_thp_latest',{method:'POST',body:JSON.stringify({p_date:todayServer()})}),
+  list('utw_r4_member_squad_profiles',{select:'source_member_id',limit:'1000'})
  ]);
  if(![members,aliases,directory,deskAliases].every(Array.isArray))throw Error('Alliance Duel member names unavailable');
- const current=filterExternalRoster(members,directory,deskAliases,aliases);
- const ids=new Set(current.map(m=>String(m.source_member_id)));
- return {members:current,aliases:aliases.filter(a=>ids.has(String(a.source_member_id)))};
+ const current=sharedThpRoster(directory,deskAliases,members,aliases,[...history,...squads]);
+ return {members:current,aliases:current.flatMap(m=>m.aliases.map(alias=>({source_member_id:m.source_member_id,alias})))};
 }
 async function reviewAllowed(request,read=false){
  if(!await (read?authorizedReadAccess:authorizedAccess)(request))return false;
@@ -204,3 +205,4 @@ export async function POST(request){
   return json({error:safe},conflict?409:message.startsWith('Too many')?429:invalid?400:503);
  }
 }
+

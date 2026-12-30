@@ -12,6 +12,7 @@ import {GET as pollsPage} from '../lib/r4-polls-page.mjs';
 import {GET as pollsGet,POST as pollsPost} from '../lib/r4-polls-handler.mjs';
 import {buildWatchlist,watchWindow,DEFAULT_DONATION_TARGET} from '../lib/member-watchlist.mjs';
 import {buildMemberPerformance} from '../lib/member-performance.mjs';
+import {sharedThpRoster,vsRosterReview} from '../lib/shared-roster.mjs';
 import {activeMembers,filterExternalRoster} from '../assets/r4-active-members.mjs';
 import {stageRange,stageForDate,weekStart} from '../assets/r4-train-rules.mjs';
 import {buildTrainAdvice,resolveNames,isTopDonationTrain} from '../lib/train-advice.mjs';
@@ -259,6 +260,17 @@ export async function GET(request){
     savedCount:awards.length,legacyCount:legacy.length,
     explanation:'Historic spreadsheet and final R4 assignments; same-date R4 saves replace spreadsheet entries. Future planned records do not count toward the elapsed wait. An unresolved old nickname may not be linked.'});
   }
+  if(q.get('shared_thp_roster')==='1'){
+   const [directory,aliases,source,sourceAliases,history,squads]=await Promise.all([
+    list('utw_stat_members',{select:'id,display_name,archived_at',limit:'1000'}),
+    list('utw_stat_aliases',{select:'alias_key,alias,member_id',limit:'5000'}),
+    list('utw_duel_backup_members',{select:'source_member_id,name',limit:'1000'}),
+    list('utw_duel_backup_aliases',{select:'source_member_id,alias',limit:'5000'}),
+    db('rpc/utw_r4_thp_latest',{method:'POST',body:JSON.stringify({p_date:latestThpSnapshotDate()})}),
+    list('utw_r4_member_squad_profiles',{select:'source_member_id',limit:'1000'})
+   ]);
+   return json({roster:sharedThpRoster(directory,aliases,source,sourceAliases,[...history,...squads]),source:'Shared UTW member directory'});
+  }
   if(q.get('member_thp')==='1'){
    const actor=await sessionUser(request);
    if(actor?.role==='von'&&!hasUtwReadOnly(actor))return json({error:'UTW R4 access required'},403);
@@ -392,7 +404,11 @@ export async function GET(request){
     list('utw_stat_audit',{select:'action,details,created_at',action:'in.(alias,set_display_name)',created_at:'gte.'+weekStart,order:'created_at.desc',limit:'500'})
    ]);
    if(![members,aliases,trainLegacy,weeklyChanges].every(Array.isArray))throw Error('Member nickname list unavailable');
-   return json({members,aliases,trainLegacy,weeklyChanges,weekStart});
+   const [vsSource,vsAliases]=await Promise.all([
+    list('utw_duel_backup_members',{select:'source_member_id,name,source_payload,synced_at',limit:'1000'}),
+    list('utw_duel_backup_aliases',{select:'source_member_id,alias',limit:'5000'})
+   ]);
+   return json({members,aliases,trainLegacy,weeklyChanges,weekStart,vsReview:vsRosterReview(members,aliases,vsSource,vsAliases)});
   }
   if(q.get('scan_recent')==='1'){
    const [imports,ds]=await Promise.all([
@@ -610,12 +626,19 @@ async function importCsv(body,request){
   seen.add(aliasKey);cleanRows.push({name:display,alias_key:aliasKey,points});
  }
  const hash=createHash('sha256').update(JSON.stringify({season,metric,period,cleanRows})).digest('hex');
- const existing=await list('utw_stat_aliases',{select:'alias_key',limit:'3000'});
+ const existing=await list('utw_stat_aliases',{select:'alias_key',limit:'5000'});
  const known=new Set(existing.map(a=>a.alias_key));
  const fresh=cleanRows.filter(r=>!known.has(r.alias_key)).map(r=>({memberId:randomUUID(),name:r.name,aliasKey:r.alias_key}));
  if(fresh.length){
-  await insert('utw_stat_members',fresh.map(x=>({id:x.memberId,display_name:x.name})));
-  await insert('utw_stat_aliases',fresh.map(x=>({alias_key:x.aliasKey,alias:x.name,member_id:x.memberId})));
+  const actor=await sessionUser(request);
+  for(let i=0;i<fresh.length;i+=100){
+   const batch=fresh.slice(i,i+100);
+   await db('rpc/utw_create_members',{method:'POST',body:JSON.stringify({
+    p_members:batch.map(x=>({id:x.memberId,display_name:x.name})),
+    p_aliases:batch.map(x=>({alias_key:x.aliasKey,alias:x.name,member_id:x.memberId})),
+    p_actor:actor?.username||'UTW R4',p_actor_id:actor?.id||null
+   })});
+  }
  }
  const created=await insert('utw_stat_imports',{season_id:season,metric,period,filename:clean(filename,180),file_hash:hash,row_count:cleanRows.length});
  if(created.length!==1)throw Error('Upload did not create a batch');
@@ -1098,3 +1121,4 @@ export async function POST(request){
   }
  }catch(e){return sendErr(e)}
 }
+

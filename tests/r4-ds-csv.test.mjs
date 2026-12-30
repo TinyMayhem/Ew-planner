@@ -69,7 +69,8 @@ test('DS preview contains one save action, collapsed matched scores and correcti
  assert.match(preview,/for\(const \{index,reason\} of result\.issues\)/);
  assert.match(preview,/text\('details',null,'ds-csv-matched'\)/);
  assert.match(preview,/save\.disabled=upload\.busy\|\|result\.issues\.length>0\|\|over/);
- assert.equal((preview.match(/confirm\(/g)||[]).length,1);
+ assert.equal((preview.match(/confirm\(/g)||[]).length,2); // One score save and one explicit new-member confirmation.
+ assert.match(preview,/action:'create_members'/);
  assert.equal((preview.match(/document\.createElement\('select'\)/g)||[]).length,1);
  assert.match(page,/Only uncertain or duplicate matches need correction/);
 });
@@ -184,3 +185,4 @@ test('scoreboard CSV shortcuts reveal the upload workspace before opening the se
  readOnly=true;calls.length=0;ctx.open('a','2026-12-25');
  assert.deepEqual(calls,['reset:a','reveal','scroll:a']);
 });
+

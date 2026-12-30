@@ -26,7 +26,45 @@ async function reload(){
  const payload=await data.json();if(!data.ok)throw Error(payload.error||'Could not load member nicknames');
  members=payload.members||[];aliases=payload.aliases||[];trainLegacy=payload.trainLegacy||[];weeklyChanges=payload.weeklyChanges||[];
  if(selected&&!members.some(m=>m.id===selected))selected='';
+ drawVsReview(payload.vsReview);
  draw();
+}
+function drawVsReview(report){
+ const anchor=$('create-member-result');if(!anchor)return;
+ let panel=$('vs-sync-review');
+ if(!panel){panel=n('section',null,'stat-card');panel.id='vs-sync-review';anchor.before(panel)}
+ panel.replaceChildren(n('h3','VS roster reconciliation'));
+ if(!report?.timestamp){panel.append(n('p','No current VS backup available.','stat-muted'));return}
+ panel.append(n('p',report.activeCount+' active players in last VS sync · '+new Date(report.timestamp).toLocaleString()+'. Confirm new recruits or link renamed players. No one is automatically archived or restored.'));
+ if(!report.issues.length)panel.append(n('p','All active VS names are linked.'));
+ for(const issue of report.issues){
+  const row=n('div',null,'stat-row');row.append(n('strong',issue.name));
+  if(issue.archived){
+   const restore=n('button','Restore existing member','stat-button');restore.type='button';
+   restore.onclick=async()=>{if(!confirm('Restore '+issue.name+' to the shared active roster?'))return;restore.disabled=true;try{await request({action:'restore_member',member_id:issue.memberId});await reload()}catch(e){message(e.message,true);restore.disabled=false}};
+   row.append(restore);
+  }else if(issue.ambiguous){row.append(n('p','Conflicting aliases. Review this name in Nickname Manager.','stat-muted'))}
+  else{
+   const select=n('select');select.append(new Option('Link to an existing player…',''));
+   for(const m of activeMembers(members))select.append(new Option(m.display_name,m.id));
+   const link=n('button','Link nickname','stat-button');link.type='button';
+   link.onclick=async()=>{if(!select.value||!confirm('Link '+issue.name+' to '+mainName(select.value)+'?'))return;link.disabled=true;try{await request({action:'alias',member_id:select.value,alias:issue.name});await reload()}catch(e){message(e.message,true);link.disabled=false}};
+   const add=n('button','Add new member','stat-button');add.type='button';
+   add.onclick=async()=>{if(!confirm('Confirm '+issue.name+' is a new UTW member, not a renamed player?'))return;add.disabled=true;try{await request({action:'create_members',members:[{name:issue.name,aliases:[]}]});await reload()}catch(e){message(e.message,true);add.disabled=false}};
+   row.append(select,link,add);
+  }
+  panel.append(row);
+ }
+ if(report.missing?.length){
+  panel.append(n('h4','Active Hub names missing from latest VS roster'));
+  panel.append(n('p','These may be new recruits, renamed players, or members who left. Verify before archiving.','stat-muted'));
+  for(const member of report.missing){
+   const row=n('div',null,'stat-row');row.append(n('strong',member.name));
+   const archive=n('button','Archive member','stat-button');archive.type='button';
+   archive.onclick=async()=>{if(!confirm('Archive '+member.name+' from the active UTW roster? Their records remain saved.'))return;archive.disabled=true;try{await request({action:'archive_member',member_id:member.id});await reload()}catch(e){message(e.message,true);archive.disabled=false}};
+   row.append(archive);panel.append(row);
+  }
+ }
 }
 function choose(id){
  selected=id;$('nickname-member').value=id;
@@ -320,3 +358,4 @@ $('nickname-archived-search').addEventListener('input',drawDirectory);
 $('nickname-add').addEventListener('click',addNickname);
 $('nickname-new').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addNickname()}});
 reload().then(()=>message('Names loaded. Select a member and add any alternate in-game names.')).catch(error=>message(error.message,true));
+
