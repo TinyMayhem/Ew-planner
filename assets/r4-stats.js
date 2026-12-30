@@ -272,9 +272,28 @@ function imports(){
  }wrap.append(table);root.append(wrap);
 }
 function directory(){
- const query=normalize($('member-search').value),root=$('directory');root.replaceChildren();
- const filtered=searchActiveMembers(allMembers(),aliases(),query);
- for(const m of filtered.slice(0,300)){const card=text('div',null,'stat-person');card.append(text('b',m.display_name));card.append(text('span',aliases().filter(a=>a.member_id===m.id).map(a=>a.alias).join(' · ')||'No nicknames'));if(departedOn(m.id,serverToday()))card.append(text('small','Former UTW · excluded from new train selections','stat-muted'));root.append(card)}
+ const query=normalize($('member-search').value),root=$('directory'),filter=$('member-status-filter')?.value||'active';root.replaceChildren();
+ const filtered=allMembers().filter(m=>{
+  const match=normalize(m.display_name).includes(query)||aliases().some(a=>a.member_id===m.id&&normalize(a.alias).includes(query));
+  const status=filter==='all'||filter==='active'&&!m.archived_at||filter==='archived'&&m.archived_at&&!m.deleted_at||filter==='deleted'&&m.deleted_at||filter==='train'&&m.train_benched&&!m.archived_at||filter==='leadership'&&m.train_leader&&!m.archived_at;
+  return match&&status;
+ });
+ for(const m of filtered.slice(0,300)){
+  const card=text('div',null,'stat-person');card.append(text('b',m.display_name));
+  card.append(text('span',aliases().filter(a=>a.member_id===m.id).map(a=>a.alias).join(' · ')||'No nicknames'));
+  const tags=[m.deleted_at?'Deleted':m.archived_at?'Archived':'Active',m.train_leader?'R4/5':null,m.train_benched?'Choo Choo Timeout':null,departedOn(m.id,serverToday())?'Former UTW':null].filter(Boolean);
+  card.append(text('small',tags.join(' · '),'stat-muted'));
+  if(!Object.hasOwn(m,'train_benched')){root.append(card);continue;}
+  const tools=text('div',null,'stat-inline');tools.style.flexWrap='wrap';tools.style.gap='6px';
+  function control(label,operation,value,confirmText){
+   const b=text('button',label,'stat-button');b.type='button';b.onclick=()=>{if(confirmText&&!confirm(confirmText))return;b.disabled=true;void action(()=>post({action:'member_directory_update',member_id:m.id,operation,value}),'Updated '+m.display_name).finally(()=>{b.disabled=false;document.dispatchEvent(new Event('r4:roster-changed'));});};tools.append(b);
+  }
+  if(m.archived_at)control('Restore','restore');
+  else{control('Archive','archive',undefined,'Archive '+m.display_name+'? Their history will be kept.');control(m.train_benched?'Remove Timeout':'Train Timeout','train',!m.train_benched);control(m.train_leader?'Remove R4/5':'Mark R4','r4',!m.train_leader);}
+  if(!m.deleted_at)control('Delete','delete',undefined,'Delete '+m.display_name+' from active views? Their historical records will be retained and the member can be restored.');
+  if(!m.archived_at){const rank=document.createElement('select');rank.setAttribute('aria-label','In-game rank for '+m.display_name);for(const n of [null,1,2,3,4,5])rank.append(new Option(n?'R'+n:'Rank unknown',n??''));rank.value=m.rank??'';rank.onchange=()=>void action(()=>post({action:'member_directory_update',member_id:m.id,operation:'rank',value:rank.value?Number(rank.value):null}),'Updated rank for '+m.display_name).finally(()=>document.dispatchEvent(new Event('r4:roster-changed')));tools.append(rank);}
+  card.append(tools);root.append(card);
+ }
  if(!filtered.length)root.append(elEmpty('No matching members.'));
 }
 function memberFields(){
@@ -1099,7 +1118,7 @@ function wire(){
  renderCsvQueue();
  $('import').addEventListener('click',uploadCsvQueue);
  $('clear-batch').addEventListener('click',()=>{if(!csvBusy){state.csvQueue=[];renderCsvQueue();notice('')}});
- $('member-search').addEventListener('input',directory);
+ $('member-search').addEventListener('input',directory);$('member-status-filter')?.addEventListener('change',directory);
  $('merge').addEventListener('click',()=>{const from=$('merge-from').value,to=$('merge-to').value;
   if(!from||!to||from===to){notice('Choose different records.',true);return}
   if(confirm('Permanently merge '+memberName(from)+' into '+memberName(to)+'? This also merges DS results and train history.'))action(()=>post({action:'merge',source:from,target:to}),'Member records merged. Historic points now follow the correct person.');

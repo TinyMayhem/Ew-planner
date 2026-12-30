@@ -77,6 +77,7 @@ const rankAllowed=(m,role)=>role!=='vip'||!(m.rank===1||m.rank==='R1'||m.rank===
 function eligibility({id,role,date,mode=scheduleFor(date),members,history=[],exceptions=[],excludeId=null,r4Ids=r4IdSet,reserved=[]}){
  const member=members.find(m=>m.id===id), reasons=[];
  if(!activeMember(member,date,exceptions))return ['Not an active UTW member'];
+ if(member.train_benched)reasons.push('On the Choo Choo Timeout list');
  if(r4Ids.has(id)!==r4Mode(mode))reasons.push(r4Mode(mode)?'R4/5 members only':'R4/5 members may only take leadership trains');
  if(exceptions.some(e=>e.member_id===id&&e.active&&e.starts_on<=date&&e.ends_on>=date&&(e.scope==='all'||e.scope===mode||(['save','manual'].includes(mode)&&scheduleFor(date)==='vs'&&e.scope==='vs'))))reasons.push('Active selection exception');
  if(!rankAllowed(member,role))reasons.push('R1 members cannot be VIP passengers');
@@ -126,7 +127,7 @@ function rotationOrder({date,history,role,order,activeIds,trainNo=1}){
 // Both primary suggestions and backups use the same ranking and rotation gates.
 function rankedSeatIds({mode,slot,role,slots,date,history,members,exceptions=[],ranking=[],teamA=[],teamB=[],rotation=R4_ROSTER.map(x=>x.memberId),rosterIds=[],vsRecordCounts={},vipSkips=[],manualRanking=null}){
  const key=role==='conductor'?'member_id':'vip_member_id';
- const activeIds=new Set(members.filter(m=>activeMember(m,date,exceptions)).map(idKey));
+ const activeIds=new Set(members.filter(m=>activeMember(m,date,exceptions)&&!m.train_benched&&!exceptions.some(e=>e.member_id===m.id&&e.active&&e.starts_on<=date&&e.ends_on>=date&&['all','r4'].includes(e.scope))).map(idKey));
  const pool=rosterIds.length?members.filter(m=>rosterIds.includes(m.id)):members;
  const ranked=mode==='never'?longestWait({members:pool,history,date,vsRecordCounts}):['manual','save'].includes(mode)?uniq(manualRanking??[]):rankRows(ranking);
  const rotationHistory=[...history,...slots.filter(s=>!s.saved&&s.train_no<slot.train_no&&s[key]).map(s=>({train_date:date,source:'r4',train_no:s.train_no,[key]:s[key]}))];
@@ -207,9 +208,10 @@ function validateAssignment({assignment,mode=assignment.source,members,history,e
  if(other.some(a=>dateOf(a)===date&&slotOf(a)===no))errors.push('Train '+no+' is already saved');
  for(const [id,role] of [[c,'conductor'],[v,'vip']])if(id)errors.push(...eligibility({id,role,date,mode,members,history:other,exceptions,r4Ids}).map(e=>role+': '+e));
  if(mode==='r4'){
-  const active=members.filter(m=>activeMember(m,date,exceptions)&&r4Ids.has(m.id)).map(idKey);const count=new Map(active.map(id=>[id,0]));
-  const planned=[...other,assignment].filter(a=>a.source==='r4'&&dateOf(a)>=EFFECTIVE_DATE).sort((a,b)=>dateOf(a).localeCompare(dateOf(b))||(slotOf(a)??1)-(slotOf(b)??1));
-  for(const a of planned){const id=conductorOf(a);if(!count.has(id))continue;const min=Math.min(...count.values());if(count.get(id)>min){errors.push('Leadership conductor rotation conflict on '+dateOf(a)+': every active leader must conduct before anyone repeats');break;}count.set(id,count.get(id)+1);}
+  const active=members.filter(m=>activeMember(m,date,exceptions)&&r4Ids.has(m.id)&&!m.train_benched&&!exceptions.some(e=>e.member_id===m.id&&e.active&&e.starts_on<=date&&e.ends_on>=date&&['all','r4'].includes(e.scope))).map(idKey);
+  const prior=other.filter(a=>a.source==='r4'&&dateOf(a)>=EFFECTIVE_DATE&&(dateOf(a)<date||dateOf(a)===date&&(slotOf(a)??1)<no));
+  const count=id=>prior.filter(a=>conductorOf(a)===id).length;
+  if(active.length&&active.includes(c)&&count(c)>Math.min(...active.map(count)))errors.push('Leadership conductor rotation conflict: eligible leaders with fewer turns take priority');
  }
  return [...new Set(errors)];
 }
@@ -434,7 +436,21 @@ function render(){
  }
  renderWeek();renderPublic();renderWeeklyExclusions();renderSkips();renderContest();if(mode()==='roulette')updatePool();
 }
-function renderWeek(){const box=$('week');box.replaceChildren();for(let i=0;i<7;i++){const d=t.shift(t.weekStart(date()),i);if(d<t.EFFECTIVE_DATE)continue;const card=el('article','','seat');card.append(el('h3',d+' · '+t.LABELS[t.scheduleFor(d)]));for(const n of [1,2]){const a=history.find(x=>x.train_date===d&&x.train_no===n);card.append(el('p',displayTime(n)+' · '+(a?name(a.member_id)+' / '+name(a.vip_member_id):'Pending Assignment'),'muted'));}const b=el('button','Plan date');b.disabled=busy||loading;b.onclick=async()=>{$('date').value=d;setupModes();status('');await loadContext();render();document.dispatchEvent(new CustomEvent('r4:focus',{detail:{focus:'train-assign'}}));};card.append(b);box.append(card);}}
+async function assignWeek(){
+ if(!live()||busy||loading)return;
+ if(!confirm('Assign all open train seats for '+t.weekStart(date())+' using the previous completed week? Confirm candidates are available, in hive, and rank eligible. Existing trains will not be replaced.'))return;
+ const output=$('week-result');busy=true;render();output.textContent='Assigning weekly trains…';
+ try{
+  const result=await post({action:'assign_train_week',week:t.weekStart(date()),saveWeek:$('save-week').checked,vipSkips:skipIds()});
+  await loadContext();
+  output.replaceChildren(el('p',result.assigned+' trains assigned. Scores: '+result.scoreWeek+'.'));
+  for(const item of result.pending||[])output.append(el('p',item.date+' · Train '+item.train_no+' pending: '+item.reason,'muted'));
+  for(const item of result.issues||[])output.append(el('p',item,'muted'));
+ }catch(e){output.textContent=e.message;}finally{busy=false;render();}
+}
+if($('assign-week'))$('assign-week').onclick=assignWeek;
+document.addEventListener('r4:roster-changed',()=>{if(connected&&context)void loadContext();});
+function renderWeek(){if($('assign-week'))$('assign-week').disabled=!live()||busy||loading;const box=$('week');box.replaceChildren();for(let i=0;i<7;i++){const d=t.shift(t.weekStart(date()),i);if(d<t.EFFECTIVE_DATE)continue;const card=el('article','','seat');card.append(el('h3',d+' · '+t.LABELS[t.scheduleFor(d)]));for(const n of [1,2]){const a=history.find(x=>x.train_date===d&&x.train_no===n);card.append(el('p',displayTime(n)+' · '+(a?name(a.member_id)+' / '+name(a.vip_member_id):'Pending Assignment'),'muted'));}const b=el('button','Plan date');b.disabled=busy||loading;b.onclick=async()=>{$('date').value=d;setupModes();status('');await loadContext();render();document.dispatchEvent(new CustomEvent('r4:focus',{detail:{focus:'train-assign'}}));};card.append(b);box.append(card);}}
 function renderPublic(){const box=$('public');box.replaceChildren();const rows=history.map(a=>({...a,conductorName:name(a.member_id),vipName:name(a.vip_member_id)}));for(const s of t.calendarSlots(date(),rows,$('publicdate').value)){const card=el('article','','seat');card.append(el('h3','Train '+s.train_no+' · '+displayTime(s.train_no)),el('p',s.assignment?s.assignment.conductorName+' / '+s.assignment.vipName:'Pending Assignment','muted'));box.append(card);}}
 // History is already merged across legacy calendars and current awards by the API.
 // Display only recorded seats through today (or an earlier selected date), not future bookings.
@@ -540,7 +556,7 @@ function renderSkips(){
 }
 function seat(){const [n,role]=$('drawseat').value.split('/');return {n:Number(n),role}}
 function poolInput(){const {n,role}=seat();return {kind:$('poolkind').value,selectedIds:[...$('checks').querySelectorAll('input:checked')].map(x=>x.value),typedNames:$('names').value.split(/[,\n]+/),role,date:date(),members,history,resolve,reserved:reserved(n,role),excluded:unavailable.get(seatKey(n,role))||[],...extra()};}
-function pool(){return t.roulettePool(poolInput())}
+function pool(){const input=poolInput();if(connected&&Array.isArray(context?.rouletteIds)){const allow=new Set(context.rouletteIds);input.excluded=[...(input.excluded||[]),...members.filter(m=>!allow.has(m.id)).map(m=>m.id)];}return t.roulettePool(input)}
 function paint(ids,c=$('wheel')){const ctx=c.getContext('2d');ctx.clearRect(0,0,640,640);ctx.fillStyle='#123020';ctx.beginPath();ctx.arc(320,320,312,0,Math.PI*2);ctx.fill();if(!ids.length){ctx.fillStyle='#efcb7d';ctx.font='24px system-ui';ctx.textAlign='center';ctx.fillText('No eligible entrants',320,326);return;}const colors=['#305b42','#d1ae64','#46715a','#765e35','#224735','#b48c48'];ids.forEach((id,i)=>{const a=-Math.PI/2+i*Math.PI*2/ids.length,b=-Math.PI/2+(i+1)*Math.PI*2/ids.length;ctx.beginPath();ctx.moveTo(320,320);ctx.arc(320,320,308,a,b);ctx.closePath();ctx.fillStyle=colors[i%colors.length];ctx.fill();ctx.strokeStyle='#0c221b';ctx.lineWidth=2;ctx.stroke();ctx.save();ctx.translate(320,320);ctx.rotate((a+b)/2);ctx.textAlign='right';ctx.fillStyle=i%2===0?'#fff7e3':'#132218';ctx.font='bold '+(ids.length>16?16:22)+'px system-ui';ctx.fillText(name(id).slice(0,20),287,7);ctx.restore();});ctx.beginPath();ctx.arc(320,320,31,0,Math.PI*2);ctx.fillStyle='#e9c77b';ctx.fill();}
 function updatePool(){if(busy)return;const p=pool(),{n,role}=seat();$('custom').hidden=$('poolkind').value==='all';$('poolinfo').textContent=p.eligible.length+' eligible · '+p.rejected.length+' excluded'+(p.unknown.length?' · '+p.unknown.length+' unresolved names':'');const box=$('poolerrors');box.replaceChildren();for(const r of p.rejected)box.append(el('div',name(r.id)+': '+r.reasons.join('; ')));for(const v of p.unknown)box.append(el('div','Unresolved: '+v));$('wheel').style.transition='none';$('wheel').style.transform='rotate(0deg)';paint(p.eligible);$('spin').disabled=loading||!p.eligible.length||!!selected(n,role)||!!savedFor(n);$('redraw').disabled=loading||!selected(n,role)||!!savedFor(n);}
 async function spin(redraw=false){
@@ -550,7 +566,7 @@ async function spin(redraw=false){
  busy=true;render();for(const id of ['poolkind','drawseat','names','spin','redraw'])$(id).disabled=true;
  try{
   let winner,ids;if(live()){const input=poolInput();const result=await post({action:'double_train_draw',date:date(),train_no:n,role,kind:input.kind,selectedIds:input.selectedIds,typedNames:input.typedNames,reserved:input.reserved,excluded:input.excluded,vipSkips:input.vipSkips,previousWinner:previous,reason});winner=result.winner;ids=result.pool;}else{winner=t.drawWinner({eligible:p.eligible});ids=p.eligible;}
-  if(!winner||!ids.includes(winner))throw Error('No valid draw result');paint(ids);const index=ids.indexOf(winner),target=360*5+360-(index+.5)*360/ids.length;$('winner').textContent='Drawing…';$('wheel').style.transition='transform 1.8s cubic-bezier(.12,.75,.12,1)';requestAnimationFrame(()=>{$('wheel').style.transform='rotate('+target+'deg)'});await new Promise(resolve=>setTimeout(resolve,1850));set(n,role,winner);$('winner').textContent='Winner: '+name(winner);$('drawlog').prepend(el('div','Train '+n+' '+role+': '+name(winner)+' · '+ids.length+' entrants'+(redraw?' · redraw: '+reason:'')));const i=t.ROULETTE_SEQUENCE.findIndex(x=>x.train_no===n&&x.role===role),next=t.ROULETTE_SEQUENCE[i+1];if(next)$('drawseat').value=next.train_no+'/'+next.role;
+  if(!winner||!ids.includes(winner))throw Error('No valid draw result');paint(ids);set(n,role,winner);$('winner').textContent='Winner: '+name(winner);$('drawlog').prepend(el('div','Train '+n+' '+role+': '+name(winner)+' · '+ids.length+' entrants'+(redraw?' · redraw: '+reason:'')));const i=t.ROULETTE_SEQUENCE.findIndex(x=>x.train_no===n&&x.role===role),next=t.ROULETTE_SEQUENCE[i+1];if(next)$('drawseat').value=next.train_no+'/'+next.role;
  }catch(e){status(e.message)}finally{busy=false;for(const id of ['poolkind','drawseat','names'])$(id).disabled=false;render();}
 }
 $('date').onchange=async()=>{if(!t.isValidDate(date())||date()<t.EFFECTIVE_DATE){$('date').value=t.EFFECTIVE_DATE;}setupModes();status('');await loadContext();render();};

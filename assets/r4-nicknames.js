@@ -215,7 +215,7 @@ function drawWeekly(){
 function drawDirectory(){
  const query=normalized($('nickname-search').value);
  // The normal Search members box never includes archived names or their aliases.
- const active=searchActiveMembers(members,aliases,query);
+ const active=searchActiveMembers(members,aliases,query).filter(m=>!$('nickname-train-filter')?.checked||m.train_benched);
  // Restore is an explicit, separate management action with its own search.
  const archivedQuery=normalized($('nickname-archived-search')?.value);
  const archived=members.filter(m=>m.archived_at&&
@@ -230,8 +230,17 @@ function drawDirectory(){
    button.append(n('strong',person.display_name));
    const other=namesOf(person.id).filter(a=>normalized(a.alias)!==normalized(person.display_name)).map(a=>a.alias);
    button.append(n('small',other.length?'Other names: '+other.join(' · '):'No other nicknames'));
-   if(person.archived_at)button.append(n('small','Archived '+new Date(person.archived_at).toLocaleDateString(),'stat-muted'));
-   button.onclick=()=>choose(person.id);root.append(button);
+   if(person.archived_at)button.append(n('small',(person.deleted_at?'Deleted ':'Archived ')+new Date(person.archived_at).toLocaleDateString(),'stat-muted'));
+   if(person.train_leader)button.append(n('small','R4/5','stat-muted'));
+   if(person.train_benched)button.append(n('small','Choo Choo Timeout','stat-muted'));
+   button.onclick=()=>choose(person.id);
+   if(!Object.hasOwn(person,'train_benched')){root.append(button);continue;}
+   const wrap=n('div');wrap.append(button);button.style.width='100%';
+   const controls=n('div',null,'nickname-actions');controls.style.flexWrap='wrap';controls.style.gap='4px';
+   const control=(label,operation,value,question)=>{const b=n('button',label,'stat-button');b.type='button';b.onclick=async()=>{if(busy||question&&!confirm(question))return;busy=true;b.disabled=true;try{await request({action:'member_directory_update',member_id:person.id,operation,value});await reload();message('Updated '+person.display_name);}catch(e){message(e.message,true);}finally{busy=false;b.disabled=false;}};controls.append(b);};
+   if(person.archived_at)control('Restore','restore');else{control('Archive','archive',undefined,'Archive '+person.display_name+'?');control(person.train_benched?'Remove Timeout':'Train Timeout','train',!person.train_benched);control(person.train_leader?'Remove R4/5':'Mark R4','r4',!person.train_leader);}
+   if(!person.deleted_at)control('Delete','delete',undefined,'Remove '+person.display_name+' from active views? Historical data is preserved.');
+   wrap.append(controls);root.append(wrap);
   }
   if(!people.length)root.append(n('p',empty,'nickname-empty'));
  };
@@ -359,3 +368,5 @@ $('nickname-add').addEventListener('click',addNickname);
 $('nickname-new').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addNickname()}});
 reload().then(()=>message('Names loaded. Select a member and add any alternate in-game names.')).catch(error=>message(error.message,true));
 
+
+$('nickname-train-filter')?.addEventListener('change',drawDirectory);
